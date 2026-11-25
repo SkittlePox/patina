@@ -1,5 +1,5 @@
 import { formatSummary, SummaryValue, truncate } from './foldSummary';
-import { LineMark, READ } from './marks';
+import { LineMark, READ, UNMARKED } from './marks';
 import { formatTimestamp, shortAge } from './time';
 
 /** A note template: one segment, or several joined with ` · `. */
@@ -12,6 +12,7 @@ export const DEFAULT_LINE_NOTE_FORMATS: LineNoteFormats = {
   read: '{label} · {age} ago',
   edited: '{label} · {age} ago',
   stale: '⚠ changed outside editor {staleAge} ago · was last {label|lower} {age} ago',
+  staleUnmarked: ['⚠ changed outside editor {staleAge} ago', '{removed:line} deleted nearby'],
   category: '{label} · {age} ago',
 };
 
@@ -27,13 +28,16 @@ export const DEFAULT_NOTE_DISPLAY: NoteDisplay = { format: '✎ {note}', maxLeng
 
 const USES_NOTE = /\{note[:|}]/;
 
-/** Which template a mark uses: `stale`, `edited`, `read`, its category id if one is set, else `category`. */
+/**
+ * Which template a mark uses: `staleUnmarked` (a line without a mark that changed outside the editor), `stale`,
+ * `edited`, `read`, its category id if one is set, else `category`.
+ */
 export function lineNoteFormat(formats: LineNoteFormats, m: LineMark): NoteFormat {
   const pick = (...keys: string[]) => {
     for (const k of keys) if (formats[k] !== undefined) return formats[k];
     return '';
   };
-  if (m.stale !== undefined) return pick('stale');
+  if (m.stale !== undefined) return m.cat === UNMARKED ? pick('staleUnmarked', 'stale') : pick('stale');
   if (m.cat === READ) return m.edited ? pick('edited', 'read') : pick('read');
   return pick(m.cat, 'category');
 }

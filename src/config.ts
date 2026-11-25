@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { LineMark, READ } from './core/marks';
+import { LineMark, READ, UNMARKED } from './core/marks';
 import { compileExcludes } from './core/glob';
 import { DEFAULT_PALETTE, PALETTES, ResolvedColors, resolveColors } from './core/palettes';
 import { DAY_MS } from './core/time';
@@ -75,7 +75,7 @@ export function readConfig(): PatinaConfig {
   const categoryColors: { id: string; color?: string; gutterColor?: string }[] = [];
   const raw = c.get<Record<string, { label?: string; plural?: string; color?: string; gutterColor?: string }>>('categories') ?? {};
   for (const [id, def] of Object.entries(raw)) {
-    if (id === READ || !def) continue;
+    if (id === READ || id === UNMARKED || !def) continue;
     categories.set(id, { id, label: def.label || id, plural: def.plural || undefined });
     categoryColors.push({ id, color: def.color, gutterColor: def.gutterColor });
   }
@@ -159,6 +159,7 @@ export function categoryCountLabel(cfg: PatinaConfig, cat: string, count: number
 
 export function categoryLabel(cfg: PatinaConfig, cat: string): string {
   if (cat === READ) return cfg.readLabel;
+  if (cat === UNMARKED) return cfg.staleLabel;
   return cfg.categories.get(cat)?.label ?? cat;
 }
 

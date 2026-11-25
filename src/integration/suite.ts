@@ -14,7 +14,8 @@ export async function run(): Promise<void> {
   fs.writeFileSync(file.fsPath, lines.join('\n') + '\n');
 
   const marked = () => [...(api.store.get(file)?.entries() ?? [])].map(([l]) => l);
-  const stale = () => [...(api.store.get(file)?.entries() ?? [])].filter(([, m]) => m.stale !== undefined).map(([l]) => l);
+  const staleIn = (u: vscode.Uri) => [...(api.store.get(u)?.entries() ?? [])].filter(([, m]) => m.stale !== undefined).map(([l]) => l);
+  const stale = () => staleIn(file);
   const results: string[] = [];
   const step = async (name: string, fn: () => Promise<void>) => {
     try {
@@ -100,13 +101,13 @@ export async function run(): Promise<void> {
     assert.deepEqual(marked(), [7, 8, 9, 10]);
   });
 
-  await step('external insertion above (like git checkout) relocates marks', async () => {
+  await step('external insertion above (like git checkout) relocates marks; the inserted lines go stale', async () => {
     const text = fs.readFileSync(file.fsPath, 'utf8').split('\n');
     fs.writeFileSync(file.fsPath, ['x', 'y', 'z', ...text].join('\n'));
-    await waitFor(() => marked()[0] === 10, 'marks moved');
+    await waitFor(() => marked().includes(13), 'marks moved');
     await sleep(500);
-    assert.deepEqual(marked(), [10, 11, 12, 13]);
-    assert.deepEqual(stale(), [11]);
+    assert.deepEqual(marked(), [0, 1, 2, 10, 11, 12, 13]);
+    assert.deepEqual(stale(), [0, 1, 2, 11]);
   });
 
   await step('close editor, change file externally, reopen → stale', async () => {
@@ -118,20 +119,21 @@ export async function run(): Promise<void> {
     doc = await vscode.workspace.openTextDocument(file);
     editor = await vscode.window.showTextDocument(doc);
     await waitFor(() => stale().includes(13), 'stale after reopen');
-    assert.deepEqual(stale(), [11, 13]);
+    assert.deepEqual(stale(), [0, 1, 2, 11, 13]);
   });
 
   await step('re-marking clears stale', async () => {
-    editor.selection = new vscode.Selection(10, 0, 13, 3);
+    editor.selection = new vscode.Selection(0, 0, 13, 3);
     await vscode.commands.executeCommand('patina.markRead');
     assert.deepEqual(stale(), []);
   });
 
-  await step('marks persist to storage', async () => {
+  await step('marks and baseline persist to storage', async () => {
     await sleep(2500);
     const stored = JSON.parse(fs.readFileSync(vscode.Uri.joinPath(ws, '.vscode', 'patina.json').fsPath, 'utf8'));
     assert.equal(stored.files['a.txt'].length, 1);
-    assert.equal(stored.files['a.txt'][0].l, 10);
+    assert.equal(stored.files['a.txt'][0].l, 0);
+    assert.equal(stored.base['a.txt'].split(' ').length, doc.lineCount);
   });
 
   await step('mark whole folder and clear', async () => {
@@ -141,6 +143,23 @@ export async function run(): Promise<void> {
     const b = api.store.get(vscode.Uri.joinPath(ws, 'sub', 'b.txt'));
     assert.deepEqual([...(b?.entries() ?? [])].map(([l]) => l), [0, 1, 2]);
     assert.equal(api.store.stats(vscode.Uri.joinPath(ws, 'sub', 'b.txt'))?.read, 2);
+  });
+
+  await step('a tracked file without marks: lines changed outside the editor go stale', async () => {
+    const c = vscode.Uri.joinPath(ws, 'tracked.txt');
+    fs.writeFileSync(c.fsPath, 'one\ntwo\nthree\n');
+    await sleep(500);
+    await vscode.commands.executeCommand('patina.trackFiles', c);
+    const cm = api.store.get(c);
+    assert.ok(cm?.isTracked, 'tracked');
+    assert.equal(cm!.hasMarks, false);
+    await sleep(500);
+    assert.deepEqual(staleIn(c), []);
+    fs.writeFileSync(c.fsPath, 'one\nTWO\nthree\nfour\n');
+    await waitFor(() => staleIn(c).length === 2, 'stale lines in the tracked file');
+    assert.deepEqual(staleIn(c), [1, 3]);
+    await vscode.commands.executeCommand('patina.clearFileMarks', c);
+    assert.equal(api.store.get(c), undefined, 'clearing all marks stops tracking');
   });
 
   await step('folded block shows a summary of its contents', async () => {

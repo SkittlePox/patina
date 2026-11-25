@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { linesFromText, LineSource, normalizeNote, READ } from './core/marks';
+import { FileMarks, linesFromText, LineSource, normalizeNote, READ } from './core/marks';
 import { categoryLabel, PatinaConfig } from './config';
 import { MarkStore } from './store';
 import { ChangeTracker, decodeText, docSource } from './tracker';
@@ -33,6 +33,7 @@ export function registerCommands(
       const cat = await pickCategory(getConfig());
       if (cat) await markFiles(store, getConfig, cat, uri, uris);
     }),
+    reg('patina.trackFiles', (uri?: vscode.Uri, uris?: vscode.Uri[]) => trackFiles(store, uri, uris)),
     reg('patina.clearFileMarks', (uri?: vscode.Uri, uris?: vscode.Uri[]) => clearFiles(store, uri, uris)),
     reg('patina.revalidateAll', async () => {
       const r = await tracker.validateAll('manual re-check');
@@ -95,6 +96,7 @@ async function markSelection(store: MarkStore, tracker: ChangeTracker, getConfig
   const src = docSource(editor.document);
   const now = Date.now();
   for (const [s, e] of selectedLineRanges(editor)) marks.mark(s, e, cat, now, src);
+  marks.track(src);
   store.changed([editor.document.uri]);
   tracker.scheduleStats(editor.document);
   vscode.window.setStatusBarMessage(`Patina: marked as ${categoryLabel(cfg, cat)}`, 1500);
@@ -137,6 +139,7 @@ async function editNote(store: MarkStore, tracker: ChangeTracker, getConfig: () 
     const src = docSource(doc);
     const now = Date.now();
     for (const [s, e] of selectedLineRanges(editor)) marks.mark(s, e, cat, now, src);
+    marks.track(src);
     marks.setNote(line, note);
   } else {
     current.setNote(line, note);
@@ -244,35 +247,80 @@ async function markFiles(
     );
     if (ok !== 'Mark Files') return;
   }
-  let marked = 0;
+  const now = Date.now();
+  const r = await eachFile(store, files, `Patina: marking as ${label}`, (marks, src) => {
+    // Every line is re-marked (keeping notes); marks past the end of the file go.
+    if (marks.lines.length > src.lineCount) marks.lines.length = src.lineCount;
+    marks.mark(0, src.lineCount - 1, cat, now, src);
+    marks.track(src);
+    return true;
+  });
+  const where = files.length === 1 ? vscode.workspace.asRelativePath(files[0]) : `${r.done} file${r.done === 1 ? '' : 's'}`;
+  report(`Patina: marked ${where} as ${label}.`, r.skipped);
+}
+
+/** Start tracking files (folders expanded): from now on, every line changed outside the editor goes stale. */
+async function trackFiles(store: MarkStore, uri: vscode.Uri | undefined, uris: vscode.Uri[] | undefined): Promise<void> {
+  const targets = targetsFrom(uri, uris);
+  if (!targets.length) return;
+  const files = await expandTargets(store, targets);
+  if (!files.length) {
+    void vscode.window.showInformationMessage('Patina: no files to track.');
+    return;
+  }
+  if (files.length > CONFIRM_FILE_COUNT) {
+    const ok = await vscode.window.showWarningMessage(
+      `Track changes made outside the editor in ${files.length.toLocaleString()} files?`,
+      { modal: true },
+      'Track Files',
+    );
+    if (ok !== 'Track Files') return;
+  }
+  const r = await eachFile(store, files, 'Patina: tracking files', (marks, src) => marks.track(src));
+  const already = files.length - r.done - r.skipped;
+  const where = files.length === 1 ? vscode.workspace.asRelativePath(files[0]) : `${r.done} file${r.done === 1 ? '' : 's'}`;
+  let msg = r.done > 0 ? `Patina: tracking changes made outside the editor in ${where}.` : 'Patina: already tracked.';
+  if (r.done > 0 && already > 0) msg += ` ${already} already tracked.`;
+  report(msg, r.skipped);
+}
+
+/**
+ * Runs `fn` on each file's marks (created if needed) and current text, with progress and cancellation, then
+ * saves and refreshes. `fn` returns whether it changed anything. Files that can't be read as text are skipped.
+ */
+async function eachFile(
+  store: MarkStore,
+  files: vscode.Uri[],
+  title: string,
+  fn: (marks: FileMarks, src: LineSource) => boolean,
+): Promise<{ done: number; skipped: number }> {
+  let done = 0;
   let skipped = 0;
-  await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `Patina: marking as ${label}`, cancellable: true },
-    async (progress, token) => {
-      const now = Date.now();
-      const changed: vscode.Uri[] = [];
-      for (let i = 0; i < files.length && !token.isCancellationRequested; i++) {
-        const f = files[i];
-        const src = await readSource(f);
-        const marks = src && store.getOrCreate(f);
-        if (!src || !marks) {
-          skipped++;
-          continue;
-        }
-        // Every line is re-marked (keeping notes); marks past the end of the file go.
-        if (marks.lines.length > src.lineCount) marks.lines.length = src.lineCount;
-        marks.mark(0, src.lineCount - 1, cat, now, src);
+  await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, async (progress, token) => {
+    const now = Date.now();
+    const changed: vscode.Uri[] = [];
+    for (let i = 0; i < files.length && !token.isCancellationRequested; i++) {
+      const f = files[i];
+      const src = await readSource(f);
+      const marks = src && store.getOrCreate(f);
+      if (!src || !marks) {
+        skipped++;
+        continue;
+      }
+      if (fn(marks, src)) {
         store.setStats(f, marks.stats(src, now), false);
         changed.push(f);
-        marked++;
-        if (i % 50 === 0) progress.report({ message: `${i + 1}/${files.length}`, increment: (50 / files.length) * 100 });
+        done++;
       }
-      store.changed(changed);
-      store.fireStats(changed);
-    },
-  );
-  const where = files.length === 1 ? vscode.workspace.asRelativePath(files[0]) : `${marked} file${marked === 1 ? '' : 's'}`;
-  let msg = `Patina: marked ${where} as ${label}.`;
+      if (i % 50 === 0) progress.report({ message: `${i + 1}/${files.length}`, increment: (50 / files.length) * 100 });
+    }
+    store.changed(changed);
+    store.fireStats(changed);
+  });
+  return { done, skipped };
+}
+
+function report(msg: string, skipped: number): void {
   if (skipped) msg += ` Skipped ${skipped} (binary, too large, or outside the workspace).`;
   vscode.window.setStatusBarMessage(msg, 4000);
   if (skipped) void vscode.window.showInformationMessage(msg);
@@ -283,13 +331,13 @@ async function clearFiles(store: MarkStore, uri: vscode.Uri | undefined, uris: v
   if (!targets.length) return;
   const count = targets.reduce((n, t) => n + store.countUnder(t), 0);
   if (count === 0) {
-    vscode.window.setStatusBarMessage('Patina: no marks there.', 2000);
+    vscode.window.setStatusBarMessage('Patina: no marks or tracking there.', 2000);
     return;
   }
   const multi = count > 1 || (await Promise.all(targets.map(isDirectory))).some(Boolean);
   if (multi) {
     const ok = await vscode.window.showWarningMessage(
-      `Clear all Patina marks in ${count} file${count === 1 ? '' : 's'}? This can't be undone.`,
+      `Clear all Patina marks in ${count} file${count === 1 ? '' : 's'} and stop tracking ${count === 1 ? 'it' : 'them'}? This can't be undone.`,
       { modal: true },
       'Clear Marks',
     );
@@ -297,5 +345,5 @@ async function clearFiles(store: MarkStore, uri: vscode.Uri | undefined, uris: v
   }
   store.removeUnder(targets);
   const where = targets.length === 1 ? ` in ${vscode.workspace.asRelativePath(targets[0])}` : '';
-  vscode.window.setStatusBarMessage(`Patina: cleared marks${where}.`, 3000);
+  vscode.window.setStatusBarMessage(`Patina: cleared marks and stopped tracking${where}.`, 3000);
 }

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { EditChange, LineMark, LineSource, linesFromText } from './core/marks';
+import { EditChange, FileMarks, LineSource, linesFromText, MarksSnapshot } from './core/marks';
 import { changedSpans, DocShadow, isAtCursors } from './core/typing';
 import { MarkStore } from './store';
 
@@ -50,8 +50,8 @@ export class ChangeTracker implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly diskTimers = new Map<string, NodeJS.Timeout>();
   private readonly statsTimers = new Map<string, NodeJS.Timeout>();
-  /** Documents with an unresolved clean-looking change: marks as they were before it, and the decision timer. */
-  private readonly ambiguous = new Map<string, { before: (LineMark | undefined)[]; timer: NodeJS.Timeout }>();
+  /** Documents with an unresolved clean-looking change: marks and baseline as they were before it, and the decision timer. */
+  private readonly ambiguous = new Map<string, { before: MarksSnapshot; timer: NodeJS.Timeout }>();
   /**
    * Per-line fingerprints of the active editor's document only (typed edits can only happen there), used to
    * tell which typed lines actually changed. Rebuilt when the active editor changes.
@@ -116,7 +116,7 @@ export class ChangeTracker implements vscode.Disposable {
         changes,
         editor.selections.map((s) => ({ start: s.start.line, end: s.end.line })),
       );
-    // Typing in a file without marks starts tracking it; other edits only matter for files with marks.
+    // Typing in a file starts tracking it; other edits only matter for files already tracked.
     const marks = typed ? this.store.getOrCreate(doc.uri) : this.store.get(doc.uri);
     if (!marks) return;
     if (doc.isDirty || undoRedo) {
@@ -124,7 +124,7 @@ export class ChangeTracker implements vscode.Disposable {
     } else {
       const pending = this.ambiguous.get(key);
       if (pending) clearTimeout(pending.timer);
-      const before = pending?.before ?? marks.lines.map((m) => m && { ...m });
+      const before = pending?.before ?? marks.snapshot();
       const timer = setTimeout(() => this.resolveAmbiguous(key, doc.isDirty), AMBIGUOUS_CHANGE_MS);
       this.ambiguous.set(key, { before, timer });
     }
@@ -135,6 +135,7 @@ export class ChangeTracker implements vscode.Disposable {
       const now = Date.now();
       if (changedLines) for (const line of changedLines) marks.markTyped(line, line, now, src);
       else for (const span of changedSpans(changes)) marks.markTyped(span.start, span.end, now, src);
+      marks.track(src);
     }
     this.store.changed([doc.uri]);
     this.scheduleStats(doc);
@@ -150,9 +151,9 @@ export class ChangeTracker implements vscode.Disposable {
     const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === key);
     const marks = doc && this.store.get(doc.uri);
     if (!doc || !marks || doc.isClosed) return;
-    marks.lines = pending.before;
-    this.store.changed([doc.uri]);
-    this.validateDocument(doc, 'reloaded from disk');
+    marks.restore(pending.before);
+    this.store.changed([doc.uri]); // drops the file again if the change had started tracking it
+    if (!marks.isEmpty) this.validateDocument(doc, 'reloaded from disk');
   }
 
   private onDiskEvent(uri: vscode.Uri): void {
@@ -178,7 +179,7 @@ export class ChangeTracker implements vscode.Disposable {
     const now = Date.now();
     const r = marks.validate(src, now);
     if (r.newlyStale) this.log.appendLine(`${vscode.workspace.asRelativePath(doc.uri)}: ${r.newlyStale} line(s) went stale (${why})`);
-    if (r.changed) this.store.changed([doc.uri]);
+    if (r.changed || startTracking(marks, src)) this.store.changed([doc.uri]);
     this.store.setStats(doc.uri, marks.stats(src, now), fireStats);
     return r.newlyStale;
   }
@@ -208,7 +209,7 @@ export class ChangeTracker implements vscode.Disposable {
     const now = Date.now();
     const r = marks.validate(src, now);
     if (r.newlyStale) this.log.appendLine(`${vscode.workspace.asRelativePath(uri)}: ${r.newlyStale} line(s) went stale (${why})`);
-    if (r.changed) this.store.changed([uri]);
+    if (r.changed || startTracking(marks, src)) this.store.changed([uri]);
     this.store.setStats(uri, marks.stats(src, now), fireStats);
     return r.newlyStale;
   }
@@ -242,6 +243,14 @@ export class ChangeTracker implements vscode.Disposable {
       }, STATS_DEBOUNCE_MS),
     );
   }
+}
+
+/**
+ * Files with marks but no baseline (saved by an older version) start being tracked once validated: from then
+ * on, any line that changes outside the editor goes stale. Returns whether tracking started.
+ */
+function startTracking(marks: FileMarks, src: LineSource): boolean {
+  return !marks.isEmpty && marks.track(src);
 }
 
 function countLineBreaks(text: string): number {

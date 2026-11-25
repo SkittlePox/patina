@@ -21,6 +21,8 @@ interface StoredRun {
 export interface StoredFile {
   version: 1;
   files: Record<string, StoredRun[]>;
+  /** Tracked files' baselines: space-separated fingerprints of every line. (Older versions ignore this.) */
+  base?: Record<string, string>;
 }
 
 export function serialize(files: Map<string, FileMarks>): string {
@@ -28,9 +30,23 @@ export function serialize(files: Map<string, FileMarks>): string {
   const out: string[] = ['{', '  "version": 1,', '  "files": {'];
   paths.forEach((path, pi) => {
     const runs = toRuns(files.get(path)!);
+    const comma = pi < paths.length - 1 ? ',' : '';
+    if (runs.length === 0) {
+      out.push(`    ${JSON.stringify(path)}: []${comma}`);
+      return;
+    }
     out.push(`    ${JSON.stringify(path)}: [`);
     runs.forEach((r, ri) => out.push(`      ${JSON.stringify(r)}${ri < runs.length - 1 ? ',' : ''}`));
-    out.push(`    ]${pi < paths.length - 1 ? ',' : ''}`);
+    out.push(`    ]${comma}`);
+  });
+  const tracked = paths.filter((p) => files.get(p)!.base !== undefined);
+  if (tracked.length === 0) {
+    out.push('  }', '}', '');
+    return out.join('\n');
+  }
+  out.push('  },', '  "base": {');
+  tracked.forEach((path, pi) => {
+    out.push(`    ${JSON.stringify(path)}: ${JSON.stringify(files.get(path)!.base!.join(' '))}${pi < tracked.length - 1 ? ',' : ''}`);
   });
   out.push('  }', '}', '');
   return out.join('\n');
@@ -42,8 +58,11 @@ export function deserialize(text: string): Map<string, FileMarks> {
     throw new Error('unrecognised Patina storage format');
   }
   const result = new Map<string, FileMarks>();
+  const bases = data.base && typeof data.base === 'object' ? data.base : {};
   for (const [path, runs] of Object.entries(data.files)) {
     const fm = new FileMarks();
+    const base = bases[path];
+    if (typeof base === 'string' && base !== '') fm.base = base.split(' ');
     for (const r of runs) {
       const hs = r.h.split(' ');
       const xs = r.x.split(' ');

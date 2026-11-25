@@ -24,7 +24,8 @@
 | Remove the line's note | — | `Patina: Remove Note on Line` |
 | Clear marks on selected lines | `ctrl+alt+u` | `Patina: Clear Marks on Lines` |
 | Mark whole file(s)/folder(s) | explorer menu → Patina | `Patina: Mark Whole File(s) as Read` / `…As…` |
-| Clear file(s)/folder(s) | explorer menu → Patina | `Patina: Clear All Marks in File(s)` |
+| Track file(s)/folder(s) without marking them | explorer menu → Patina | `Patina: Track Changes in File(s)` |
+| Clear file(s)/folder(s) and stop tracking them | explorer menu → Patina | `Patina: Clear All Marks and Stop Tracking File(s)` |
 | Re-check everything | — | `Patina: Re-check All Marks Against Current File Contents` |
 
 The editor's right-click menu has a **Patina** submenu with the same actions.
@@ -33,6 +34,7 @@ The editor's right-click menu has a **Patina** submenu with the same actions.
 
 - Each line holds one mark, so marking a line again replaces its mark.
 - Re-marking also clears stale state. That's how you acknowledge a change once you've reread it.
+- In a [tracked file](#what-gets-tracked), a line without a mark that changes outside the editor gets a stale mark of its own. Mark it, or clear its mark, to dismiss it.
 - **Read** marks fade over `patina.read.fadeDays`. Other categories keep a fixed color.
 - Lines you type on become read, dated now. Their hover and end-of-line note say **Edited** (`patina.edited.label`) instead of **Read**. Marking such a line explicitly turns it back into Read.
 - **Notes:** any marked line can hold a note. See [Notes](#notes).
@@ -162,10 +164,13 @@ The cursor line shows a faint note about its mark (turn this off with `patina.an
   "read": "{label} · {age} ago",
   "edited": "{label} · {age} ago",
   "stale": "⚠ changed outside editor {staleAge} ago · was last {label|lower} {age} ago",
+  "staleUnmarked": ["⚠ changed outside editor {staleAge} ago", "{removed:line} deleted nearby"],
   "category": "{label} · {age} ago",
   "question": "❓ {date}"   // a category id gives that category its own text
 }
 ```
+
+`stale` is for marked lines that changed outside the editor. `staleUnmarked` is for lines that had no mark before they changed, in a tracked file.
 
 Each value is a string, or a list of segments joined with ` · `, using the same rules as the folded-block summary. A segment is left out when any placeholder in it has nothing to report. For example, `["⚠ changed {staleAge} ago", "{removed:line} deleted nearby"]` mentions deleted lines only when there are some. `"⚠ changed outside editor {staleAge} ago · was last {label|lower} {age} ago"` ends with `was last read 5h ago`.
 
@@ -177,7 +182,7 @@ Each value is a string, or a list of segments joined with ` · `, using the same
 | `{faded}` | How far a read mark has faded, in percent |
 | `{note}` | The line's [note](#notes). Without it in the template, a note is appended |
 | `{staleAge}`, `{staleDate}` | When the change outside the editor was detected (stale only) |
-| `{removed}` | Marked lines deleted next to this one outside the editor (stale only) |
+| `{removed}` | Lines deleted next to this one outside the editor (stale only) |
 
 **Labels:** `patina.read.label`, `patina.edited.label` and `patina.stale.label` name the three built-in kinds of mark. Categories get their labels from `patina.categories`. Labels appear in notes, hovers, the explorer tooltip and the **Mark Lines As…** picker.
 
@@ -217,12 +222,17 @@ The end-of-line note uses the theme color `patina.annotationForeground`, which y
 
 ## What gets tracked
 
-Patina tracks a file only once it has marks. A file gets marks when:
+Patina tracks a file once:
 - you mark lines or the whole file
 - you type in it
 - you mark a folder that contains it
+- you add it, or a folder that contains it, with **Patina: Track Changes in File(s)** (explorer menu → Patina). It's tracked without any marks.
 
-Opening and reading a file never creates marks. Neither does an agent or any other process creating or rewriting a file; those changes only affect marks that already exist.
+In a tracked file, every line that changes outside the editor goes stale, whether it was marked or not. A tracked file without marks shows no badge in the explorer; its tooltip says it's tracked.
+
+Files with marks saved by a version of Patina from before this tracking existed start being tracked the next time Patina checks them (on activation). Changes made before then only affect marked lines.
+
+Opening and reading a file never tracks it. Neither does an agent or any other process creating or rewriting it. Clearing individual marks doesn't stop tracking a file; **Patina: Clear All Marks and Stop Tracking File(s)** does.
 
 To keep generated files out entirely, list them in `patina.exclude`, ideally in the workspace's `.vscode/settings.json`:
 
@@ -241,7 +251,7 @@ To keep generated files out entirely, list them in `patina.exclude`, ideally in 
 
 ## How change detection works
 
-Each marked line stores a fingerprint of its own text and a fingerprint of the lines around it. Every change is classified as one of three kinds.
+Each marked line stores a fingerprint of its own text and a fingerprint of the lines around it. Each tracked file also has a baseline: a fingerprint of every line, as of the last content Patina accepted. Your edits in the editor update the baseline as you make them. Every change is classified as one of three kinds.
 
 **Typed by you.** The edit is in the active editor, and every change is on a line with a cursor or selection. That covers typing, paste, delete, autocomplete and multi-cursor edits.
 - Every line whose text you change, or that you add, becomes read, dated now, and is labeled Edited.
@@ -264,6 +274,13 @@ Marks follow their lines and are re-fingerprinted. They keep their category and 
 
 **Lines that can't be found** in the new content go stale.
 
+**Unmarked lines** in a tracked file are compared with the baseline using a line diff:
+- Lines that changed or were added go stale.
+- Lines deleted with nothing in their place are counted on the line now in their place (or the last line, if they were at the end). That line goes stale, and its hover says how many lines were removed.
+- Changes that only add or remove blank lines are ignored.
+
+The baseline is then updated to the new content.
+
 **Validation** re-anchors marks by content:
 1. It anchors lines whose content is unique.
 2. It matches repeated lines, like `}` and blank lines, by position and context, in order.
@@ -285,12 +302,14 @@ The invariant: a line changed by a foreign edit is never shown as freshly read.
 - **Unsaved edits block disk changes.** If an agent writes a file while you have unsaved edits to it, the editor keeps your version and doesn't reload. Patina sees the agent's change only if you then take the version on disk.
 - **Closing without saving.** If you edit a file and close it without saving, your typed changes look foreign on the next open, so those lines go stale.
 - **Encodings.** Closed files are checked by decoding their bytes as UTF-8. A file in another encoding with non-ASCII characters may show false stale lines.
+- **New files aren't tracked.** A file an agent creates, even inside a tracked folder, isn't tracked until you mark it, type in it or track it.
+- **Moved blocks.** When code is moved outside the editor, the diff shows one side of the move as deleted and the other as added, so the moved lines go stale.
 - **Renames outside the editor.** `git mv` or renames made outside the editor lose the marks for the old path. Renames inside the editor are followed.
 - **Multi-cursor edits** mark every line they touch as read. The changed-content check only applies to single edits.
 
 ## Storage
 
-Marks are saved as JSON in `.vscode/patina.json`, with one line per run of marks. A line with a note starts its own run, with the note in `n`. Notes are stored as plain text, so anyone you share the file with can read them. The first time the file is created in a git repo, Patina offers to add it to `.git/info/exclude` (private) or to `.gitignore`.
+Marks are saved as JSON in `.vscode/patina.json`, with one line per run of marks. A line with a note starts its own run, with the note in `n`. Tracked files' baselines are kept under `base`, one string of line fingerprints per file; a tracked file without marks has an empty list of runs. Notes are stored as plain text, so anyone you share the file with can read them. The first time the file is created in a git repo, Patina offers to add it to `.git/info/exclude` (private) or to `.gitignore`.
 
 ## Development
 

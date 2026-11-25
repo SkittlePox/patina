@@ -283,8 +283,8 @@ export class DecorationRenderer implements vscode.Disposable {
         if (text) notes.set(line, text);
       }
     }
-    // Only files Patina tracks (those with marks); others would just say "0% read" everywhere.
-    if (this.cfg.foldSummary === 'off' || !marks) return notes;
+    // Only files with marks; others (untracked, or only watched for outside changes) would say "0% read" everywhere.
+    if (this.cfg.foldSummary === 'off' || !marks?.hasMarks) return notes;
     const src: LineSource = { lineCount: doc.lineCount, lineAt: (i) => doc.lineAt(i).text };
     const order = [...this.cfg.categories.keys()];
     for (const gap of this.gapsOf(editor)) {

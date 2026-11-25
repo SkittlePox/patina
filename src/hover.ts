@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { READ } from './core/marks';
+import { READ, UNMARKED } from './core/marks';
 import { formatTimestamp, relativeAge } from './core/time';
 import { markLabel, PatinaConfig } from './config';
 import { MarkStore } from './store';
@@ -23,7 +23,8 @@ export class MarkHoverProvider implements vscode.HoverProvider {
       const pct = Math.min(100, Math.round(((now - m.t) / cfg.fadeMs) * 100));
       md.appendMarkdown(` · ${pct}% faded`);
     }
-    md.appendMarkdown(`\n\nMarked ${formatTimestamp(m.t)} (${relativeAge(now - m.t)})`);
+    // A line without a mark that changed outside the editor has no marking date of its own.
+    if (m.cat !== UNMARKED) md.appendMarkdown(`\n\nMarked ${formatTimestamp(m.t)} (${relativeAge(now - m.t)})`);
     if (m.note !== undefined) {
       md.appendMarkdown('\n\n$(note) ');
       md.appendText(m.note);
@@ -33,12 +34,12 @@ export class MarkHoverProvider implements vscode.HoverProvider {
       if (m.removed) {
         const n = m.removed;
         md.appendMarkdown(
-          `\n\n$(warning) **${escapeMd(cfg.staleLabel)}**: ${n} marked line${n === 1 ? ' was' : 's were'} deleted next to this one outside the editor. Detected ${when}.`,
+          `\n\n$(warning) **${escapeMd(cfg.staleLabel)}**: ${n} line${n === 1 ? ' was' : 's were'} deleted next to this one outside the editor. Detected ${when}.`,
         );
       } else {
         md.appendMarkdown(`\n\n$(warning) **${escapeMd(cfg.staleLabel)}**: this line changed outside the editor. Detected ${when}.`);
       }
-      md.appendMarkdown('\n\n_Mark it again to clear._');
+      md.appendMarkdown(m.cat === UNMARKED ? '\n\n_Mark it, or clear its mark, to dismiss._' : '\n\n_Mark it again to clear._');
     }
     const target = encodeURIComponent(JSON.stringify([{ uri: doc.uri.toString(), line: pos.line }]));
     md.appendMarkdown(

@@ -15,7 +15,7 @@ Patina is an extension for VS Code and Cursor. It highlights the code you've rea
 
 Select some lines and press `ctrl+alt+r`. They turn green and fade to gray over the following weeks. Hover a line to see when you read it.
 
-If a line you've read changes outside your editor, it turns red until you read it again. That covers an agent's edit, a `git pull` or a script. Lines you write yourself are marked as you type.
+In a file you've marked or typed in, any line that changes outside your editor turns red until you read it again, whether you'd read it or not. That covers an agent's edit, a `git pull` or a script. Lines you write yourself are marked as you type.
 
 ## Working alongside an agent
 
@@ -28,7 +28,9 @@ If a line you've read changes outside your editor, it turns red until you read i
 >
 > Optional ending: rename a symbol with `F2` inside a green block. The block stays green.
 
-Claude Code or any other tool can work in the files you're reading. Whatever it changes shows up in red, line by line. Renames and formatting don't.
+Claude Code or any other tool can work in the files you're reading. Whatever it changes or adds shows up in red, line by line, and lines it deletes are flagged on the line now in their place. Renames and formatting don't count.
+
+To watch files you haven't read yet, right-click them, or a folder, in the explorer and choose **Patina → Track Changes in File(s)**. Changes made outside the editor then show up in them too.
 
 You can exclude logs, build output and other generated files so they're never tracked.
 

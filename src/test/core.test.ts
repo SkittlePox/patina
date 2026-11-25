@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EditChange, FileMarks, LineSource, READ } from '../core/marks';
+import { EditChange, FileMarks, LineSource, READ, UNMARKED } from '../core/marks';
+import { diffHunks } from '../core/diff';
 import { deserialize, serialize } from '../core/serialize';
 import { averageColors, interpolateStops, parseColor, quantizeColor } from '../core/color';
 import { gutterBarSvg } from '../core/gutter';
@@ -749,4 +750,172 @@ test('notes: folded-block summary lists notes, cut to fit', () => {
   assert.equal(noteList(['alpha', 'beta', 'gamma'], 12), 'alpha | beta +1 more');
   assert.equal(noteList(['a very long first note'], 10), 'a very lo…');
   assert.equal(noteList([], 10), undefined);
+});
+
+/** `diffHunks(a, b)`, checking that the stretches it leaves out really are equal on both sides. */
+function checkDiff(a: string[], b: string[]): { aStart: number; aEnd: number; bStart: number; bEnd: number }[] {
+  const hunks = diffHunks(a, b);
+  let i = 0;
+  let j = 0;
+  for (const h of hunks) {
+    assert.equal(h.aStart - i, h.bStart - j, 'unchanged stretch lengths match');
+    for (; i < h.aStart; i++, j++) assert.equal(a[i], b[j]);
+    i = h.aEnd;
+    j = h.bEnd;
+  }
+  assert.equal(a.length - i, b.length - j);
+  for (; i < a.length; i++, j++) assert.equal(a[i], b[j]);
+  return hunks;
+}
+
+test('diff: identical, insert, delete, replace', () => {
+  const a = ['a', 'b', 'c', 'd'];
+  assert.deepEqual(checkDiff(a, a), []);
+  assert.deepEqual(checkDiff(a, ['a', 'X', 'Y', 'b', 'c', 'd']), [{ aStart: 1, aEnd: 1, bStart: 1, bEnd: 3 }]);
+  assert.deepEqual(checkDiff(a, ['a', 'd']), [{ aStart: 1, aEnd: 3, bStart: 1, bEnd: 1 }]);
+  assert.deepEqual(checkDiff(a, ['a', 'B', 'c', 'D']), [
+    { aStart: 1, aEnd: 2, bStart: 1, bEnd: 2 },
+    { aStart: 3, aEnd: 4, bStart: 3, bEnd: 4 },
+  ]);
+  assert.deepEqual(checkDiff([], ['x']), [{ aStart: 0, aEnd: 0, bStart: 0, bEnd: 1 }]);
+  assert.deepEqual(checkDiff(['x'], []), [{ aStart: 0, aEnd: 1, bStart: 0, bEnd: 0 }]);
+});
+
+test('diff: repeated lines are matched in order around unique anchors', () => {
+  const a = ['f() {', '  x', '}', '', 'g() {', '  y', '}', ''];
+  const b = ['f() {', '  x', '}', '', 'h() {', '  z', '}', '', 'g() {', '  y', '}', ''];
+  assert.deepEqual(checkDiff(a, b), [{ aStart: 4, aEnd: 4, bStart: 4, bEnd: 8 }]);
+  // A moved block: one side of the move shows as deleted, the other as inserted.
+  const moved = checkDiff(['1', '2', '3', '4', '5'], ['4', '1', '2', '3', '5']);
+  assert.equal(moved.reduce((n, h) => n + (h.bEnd - h.bStart), 0), 1);
+  // Many random edits still reproduce the target.
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
+  for (let round = 0; round < 50; round++) {
+    const x = Array.from({ length: 40 }, () => ['}', '', 'x', `u${rnd(30)}`][rnd(4)]);
+    const y = x.slice();
+    for (let k = 0; k < 6; k++) {
+      const op = rnd(3);
+      const at = rnd(y.length + 1);
+      if (op === 0) y.splice(at, 0, `n${rnd(1000)}`);
+      else if (op === 1) y.splice(at, 1);
+      else y[at] = '}';
+    }
+    checkDiff(x, y);
+  }
+});
+
+function tracked(lines: string[]): FileMarks {
+  const fm = new FileMarks();
+  fm.track(src(lines));
+  return fm;
+}
+
+test('tracked files: lines changed or inserted outside the editor go stale, marked or not', () => {
+  const lines = file(6);
+  const fm = tracked(lines);
+  fm.mark(1, 2, READ, T0, src(lines));
+  const after = ['line 0', 'line 1', 'LINE 2', 'new a', 'new b', 'line 3', 'line 4', 'CHANGED 5'];
+  const r = fm.validate(src(after), T1);
+  assert.deepEqual(markedLines(fm), [1, 2, 3, 4, 7]);
+  assert.deepEqual(staleLines(fm), [2, 3, 4, 7]);
+  assert.equal(r.newlyStale, 4);
+  assert.deepEqual([fm.get(1)!.cat, fm.get(2)!.cat, fm.get(3)!.cat], [READ, READ, UNMARKED]);
+  assert.equal(fm.get(3)!.t, T1);
+  // The baseline now matches the new content: validating again changes nothing.
+  assert.deepEqual(fm.validate(src(after), T1 + 1), { changed: false, newlyStale: 0 });
+});
+
+test('untracked files: only marked lines go stale', () => {
+  const lines = file(4);
+  const fm = new FileMarks();
+  fm.mark(1, 1, READ, T0, src(lines));
+  fm.validate(src(['line 0', 'LINE 1', 'line 2', 'X']), T1);
+  assert.deepEqual(staleLines(fm), [1]);
+  assert.equal(fm.isTracked, false);
+});
+
+test('tracked files: deleted lines flag the line now in their place; blank-only changes are ignored', () => {
+  const lines = ['a', 'b', 'c', '', 'd', 'e'];
+  let fm = tracked(lines);
+  fm.validate(src(['a', 'd', 'e']), T1); // b, c and a blank line deleted
+  assert.deepEqual(staleLines(fm), [1]);
+  assert.deepEqual([fm.get(1)!.cat, fm.get(1)!.removed], [UNMARKED, 2]);
+  fm = tracked(lines);
+  fm.validate(src(['a', 'b', 'c', '', 'd']), T1); // last line deleted: flag the one above
+  assert.deepEqual([staleLines(fm), fm.get(4)!.removed], [[4], 1]);
+  fm = tracked(lines);
+  fm.mark(5, 5, READ, T0, src(lines));
+  fm.validate(src(['a', 'b', 'c', '', 'e']), T1); // d deleted next to a read line: that line goes stale
+  assert.deepEqual([staleLines(fm), fm.get(4)!.cat, fm.get(4)!.removed], [[4], READ, 1]);
+  fm = tracked(lines);
+  fm.validate(src(['a', '', '', 'b', 'c', 'd', 'e']), T1); // blank lines added, '' line deleted
+  assert.deepEqual(markedLines(fm), []);
+});
+
+test('tracked files: edits made in the editor keep the baseline in step', () => {
+  let lines = file(5);
+  const fm = tracked(lines);
+  fm.mark(0, 0, READ, T0, src(lines));
+  let e = edit(lines, 2, 0, 2, 0, 'typed\nmore\n');
+  fm.applyUserEdits([e.change], src(e.lines));
+  lines = e.lines;
+  e = edit(lines, 4, 2, 5, 1, 'x'); // join two lines
+  fm.applyUserEdits([e.change], src(e.lines));
+  lines = e.lines;
+  const e1 = edit(lines, 0, 0, 0, 0, 'A');
+  const e2 = edit(e1.lines, 3, 0, 3, 0, 'B');
+  fm.applyUserEdits([e1.change, e2.change], src(e2.lines)); // several changes at once
+  lines = e2.lines;
+  assert.deepEqual(fm.validate(src(lines), T1), { changed: false, newlyStale: 0 });
+  assert.deepEqual(staleLines(fm), []);
+});
+
+test('tracked files: snapshot and restore roll back marks and baseline', () => {
+  const lines = file(3);
+  const fm = tracked(lines);
+  const snap = fm.snapshot();
+  const e = edit(lines, 1, 0, 1, 0, 'x');
+  fm.applyUserEdits([e.change], src(e.lines));
+  fm.markTyped(1, 1, T1, src(e.lines));
+  fm.restore(snap);
+  assert.deepEqual(markedLines(fm), []);
+  fm.validate(src(e.lines), T1);
+  assert.deepEqual(staleLines(fm), [1]);
+});
+
+test('tracked files: tracking without marks is kept and stored', () => {
+  const fm = new FileMarks();
+  assert.equal(fm.isEmpty, true);
+  assert.equal(fm.track(src(['a', 'b'])), true);
+  assert.equal(fm.track(src(['a', 'b'])), false);
+  assert.equal(fm.isEmpty, false);
+  assert.equal(fm.hasMarks, false);
+  const marked = tracked(file(3));
+  marked.mark(0, 0, 'question', T0, src(file(3)));
+  const text = serialize(new Map([['only-tracked.ts', fm], ['marked.ts', marked], ['untracked.ts', new FileMarks()]]));
+  JSON.parse(text);
+  assert.ok(text.includes('"only-tracked.ts": []'));
+  assert.ok(!text.includes('untracked.ts'));
+  const back = deserialize(text);
+  assert.deepEqual(back.get('only-tracked.ts')!.base, fm.base);
+  assert.deepEqual(back.get('marked.ts')!.base, marked.base);
+  assert.deepEqual(back.get('marked.ts')!.lines, marked.lines);
+  // Files stored before baselines existed load untracked.
+  const old = deserialize('{"version": 1, "files": {"a.ts": [{"l":0,"cat":"read","t":1,"h":"x","x":"y"}]}}');
+  assert.equal(old.get('a.ts')!.isTracked, false);
+});
+
+test('tracked files: line note for a line that had no mark', () => {
+  const fm = tracked(['a', 'b', 'c']);
+  fm.validate(src(['a', 'B']), T0); // b changed, c deleted
+  const m = fm.get(1)!;
+  assert.equal(m.cat, UNMARKED);
+  assert.equal(formatLineNote(DEFAULT_LINE_NOTE_FORMATS, m, 'Stale', T1, 1), '⚠ changed outside editor 1d ago');
+  const del = tracked(['a', 'b', 'c']);
+  del.validate(src(['a', 'c']), T0); // b deleted: c, now in its place, carries the count
+  assert.equal(formatLineNote(DEFAULT_LINE_NOTE_FORMATS, del.get(1)!, 'Stale', T1, 1), '⚠ changed outside editor 1d ago · 1 line deleted nearby');
+  // Marking it makes it an ordinary mark.
+  fm.mark(1, 1, READ, T1, src(['a', 'B']));
+  assert.deepEqual([fm.get(1)!.cat, fm.get(1)!.stale], [READ, undefined]);
 });

@@ -6,7 +6,7 @@ import { MarkStore } from './store';
 /**
  * Explorer badges: `!` for files with stale lines, `✓` for fully read files. No colors: a decoration's color
  * would tint the file name too, which is easy to confuse with git's colors. Partially read files get no badge,
- * only a tooltip with their coverage.
+ * only a tooltip with their coverage, and tracked files without marks only a tooltip saying they're tracked.
  */
 export class ExplorerDecorations implements vscode.FileDecorationProvider, vscode.Disposable {
   private readonly _onDidChange = new vscode.EventEmitter<vscode.Uri | vscode.Uri[] | undefined>();
@@ -32,7 +32,9 @@ export class ExplorerDecorations implements vscode.FileDecorationProvider, vscod
   provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
     if (!this.getConfig().explorerEnabled) return undefined;
     const s = this.store.stats(uri);
-    if (!s || s.marked === 0) return undefined;
+    if (!s) return undefined;
+    // Tracked, nothing marked yet: no badge, but say why outside changes to it will show up.
+    if (s.marked === 0) return new vscode.FileDecoration(undefined, 'Patina: tracking changes made outside the editor');
 
     const coverage = s.lines > 0 ? s.read / s.lines : 0;
     const parts = [`Patina: ${Math.floor(coverage * 100)}% read`];

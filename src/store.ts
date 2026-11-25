@@ -28,7 +28,7 @@ export class MarkStore implements vscode.Disposable {
   private readonly saveTimers = new Map<string, NodeJS.Timeout>();
   private readonly _onDidChangeMarks = new vscode.EventEmitter<vscode.Uri[]>();
   private readonly _onDidChangeStats = new vscode.EventEmitter<vscode.Uri[]>();
-  /** Fired when marks for the given files changed (positions, categories, staleness). */
+  /** Fired when marks for the given files changed (positions, categories, staleness, tracking). */
   readonly onDidChangeMarks = this._onDidChangeMarks.event;
   /** Fired when per-file statistics (explorer decorations) changed. */
   readonly onDidChangeStats = this._onDidChangeStats.event;
@@ -157,12 +157,13 @@ export class MarkStore implements vscode.Disposable {
     if (removed.length) this._onDidChangeStats.fire(removed);
   }
 
-  /** Remove all marks for the given files and/or everything under the given folders. Returns affected files. */
+  /** Remove all marks for the given files and/or everything under the given folders, and stop tracking them. Returns affected files. */
   removeUnder(targets: vscode.Uri[]): vscode.Uri[] {
     const affected: vscode.Uri[] = [];
     for (const [k, e] of this.entries) {
       if (targets.some((t) => k === t.toString() || k.startsWith(t.toString() + '/'))) {
         e.marks.lines = [];
+        e.marks.base = undefined;
         affected.push(e.uri);
       }
     }

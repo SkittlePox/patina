@@ -1,9 +1,15 @@
+import { diffHunks } from './diff';
 import { contextHash, hashLine } from './hash';
 
 export const READ = 'read';
+/**
+ * Category of a stale mark on a line that had no mark before it changed outside the editor (in a tracked
+ * file). It only ever appears together with `stale`.
+ */
+export const UNMARKED = '';
 
 export interface LineMark {
-  /** Category id (`read` or a user-defined static category). */
+  /** Category id: `read`, a user-defined static category, or `UNMARKED` for a stale line that had no mark. */
   cat: string;
   /** When the line was marked (epoch ms). */
   t: number;
@@ -81,17 +87,62 @@ function ctxAt(src: LineSource, i: number): string {
   return contextHash(i > 0 ? src.lineAt(i - 1) : undefined, i + 1 < src.lineCount ? src.lineAt(i + 1) : undefined);
 }
 
+/** Fingerprints of every line, as stored in marks. */
+export function hashAll(src: LineSource): string[] {
+  const out = new Array<string>(src.lineCount);
+  for (let i = 0; i < src.lineCount; i++) out[i] = hashLine(src.lineAt(i));
+  return out;
+}
+
+/** A copy of a file's marks and baseline, to roll back to. */
+export interface MarksSnapshot {
+  lines: (LineMark | undefined)[];
+  base?: string[];
+}
+
 /** Marks for one file, indexed by line. */
 export class FileMarks {
   /** Sparse: `lines[i]` is the mark on line i, if any. May be shorter or (transiently) longer than the document. */
   lines: (LineMark | undefined)[] = [];
+  /**
+   * Fingerprint of every line as of the last content Patina accepted (the editor's buffer after the user's own
+   * edits, or the content last validated). Set once the file is tracked: validation then diffs it against the new
+   * content, so lines changed outside the editor go stale whether or not they were marked.
+   */
+  base?: string[];
 
   get(line: number): LineMark | undefined {
     return line >= 0 ? this.lines[line] : undefined;
   }
 
+  /** No marks and not tracked: nothing worth keeping. */
   get isEmpty(): boolean {
-    return !this.lines.some((m) => m !== undefined);
+    return !this.hasMarks && this.base === undefined;
+  }
+
+  get hasMarks(): boolean {
+    return this.lines.some((m) => m !== undefined);
+  }
+
+  /** Whether changes outside the editor are detected on every line, not just marked ones. */
+  get isTracked(): boolean {
+    return this.base !== undefined;
+  }
+
+  /** Start tracking changes to every line, from the given content. Returns false if already tracked. */
+  track(src: LineSource): boolean {
+    if (this.base !== undefined) return false;
+    this.base = hashAll(src);
+    return true;
+  }
+
+  snapshot(): MarksSnapshot {
+    return { lines: this.lines.map((m) => m && { ...m }), base: this.base?.slice() };
+  }
+
+  restore(s: MarksSnapshot): void {
+    this.lines = s.lines;
+    this.base = s.base;
   }
 
   *entries(): IterableIterator<[number, LineMark]> {
@@ -178,6 +229,7 @@ export class FileMarks {
    * re-fingerprinted, keeping their category and date. `src` is the document after all changes were applied.
    */
   applyUserEdits(changes: readonly EditChange[], src: LineSource): void {
+    this.applyToBase(changes, src);
     if (this.lines.length === 0) return;
     if (changes.length === 1) {
       this.applySingleEdit(changes[0], src);
@@ -195,6 +247,21 @@ export class FileMarks {
       this.replaceRegion(ch.startLine, ch.endLine, region);
     }
     this.rehash(0, this.lines.length - 1, src);
+  }
+
+  /** Keep the baseline equal to the buffer: an edit made inside the editor is never an outside change. */
+  private applyToBase(changes: readonly EditChange[], src: LineSource): void {
+    const base = this.base;
+    if (base === undefined) return;
+    // One change: splice it in (as many arguments as inserted lines, so not for huge pastes).
+    if (changes.length === 1 && changes[0].endLine < base.length && changes[0].insertedLineBreaks < 10_000) {
+      const c = changes[0];
+      const fresh: string[] = [];
+      for (let j = 0; j <= c.insertedLineBreaks && c.startLine + j < src.lineCount; j++) fresh.push(hashLine(src.lineAt(c.startLine + j)));
+      base.splice(c.startLine, c.endLine - c.startLine + 1, ...fresh);
+      if (base.length === src.lineCount) return;
+    }
+    this.base = hashAll(src); // several changes at once, or out of step: start over from the buffer
   }
 
   private applySingleEdit(ch: EditChange, src: LineSource): void {
@@ -257,14 +324,74 @@ export class FileMarks {
    * changed without the user typing it (disk reload, file opened, extension activated).
    */
   validate(src: LineSource, now: number): ValidateResult {
+    const H = hashAll(src);
+    const base = this.base;
+    const wasMarked = new Set<number>();
+    for (const [line] of this.entries()) wasMarked.add(line);
+    const r = this.reanchor(src, H, now);
+    if (base === undefined || sameLines(base, H)) return r;
+    // Tracked and changed: lines that differ from the baseline go stale too, marked or not.
+    const flagged = this.flagChangedLines(diffHunks(base, H), base, H, src, now, wasMarked);
+    this.base = H;
+    return { changed: true, newlyStale: r.newlyStale + flagged };
+  }
+
+  /**
+   * After re-anchoring, give every changed or inserted line that has no mark a stale mark, and record unmarked
+   * lines deleted outright on the line now at that spot. Hunks of blank lines only are ignored. Returns the
+   * number of lines newly stale.
+   */
+  private flagChangedLines(
+    hunks: readonly { aStart: number; aEnd: number; bStart: number; bEnd: number }[],
+    base: readonly string[],
+    H: readonly string[],
+    src: LineSource,
+    now: number,
+    wasMarked: ReadonlySet<number>,
+  ): number {
+    const N = src.lineCount;
+    const blankHash = hashLine('');
+    let flagged = 0;
+    const flag = (q: number) => {
+      let m = this.lines[q];
+      if (!m) {
+        m = { cat: UNMARKED, t: now, h: H[q], c: ctxAt(src, q) };
+        this.lines[q] = m;
+      }
+      if (m.stale === undefined) {
+        m.stale = now;
+        flagged++;
+      }
+      return m;
+    };
+    for (const h of hunks) {
+      if (h.bEnd > h.bStart) {
+        let blank = true;
+        for (let q = h.bStart; q < h.bEnd && blank; q++) blank = src.lineAt(q).trim() === '';
+        if (blank) continue;
+        for (let q = h.bStart; q < h.bEnd; q++) if (!this.lines[q]) flag(q);
+        continue;
+      }
+      // Lines deleted with nothing in their place. Marked ones were already counted by re-anchoring.
+      let removed = 0;
+      for (let i = h.aStart; i < h.aEnd; i++) if (!wasMarked.has(i) && base[i] !== blankHash) removed++;
+      const q = h.bStart < N ? h.bStart : N - 1;
+      if (removed === 0 || q < 0) continue;
+      const m = flag(q);
+      m.removed = (m.removed ?? 0) + removed;
+    }
+    return flagged;
+  }
+
+  /** Re-anchor existing marks to the new content (fingerprints `H`), flagging those that can't be found. */
+  private reanchor(src: LineSource, H: readonly string[], now: number): ValidateResult {
     const marks: { line: number; m: LineMark }[] = [];
     for (const [line, m] of this.entries()) marks.push({ line, m });
     const N = src.lineCount;
     if (marks.length === 0) return { changed: false, newlyStale: 0 };
 
     // Fast path: everything still where it was.
-    const H: (string | undefined)[] = new Array(N);
-    const hashAt = (i: number) => (H[i] ??= hashLine(src.lineAt(i)));
+    const hashAt = (i: number) => H[i];
     if (marks.every(({ line, m }) => line < N && hashAt(line) === m.h)) {
       let changed = false;
       for (const { line, m } of marks) {
@@ -277,7 +404,6 @@ export class FileMarks {
       return { changed, newlyStale: 0 };
     }
 
-    for (let i = 0; i < N; i++) hashAt(i);
     const positions = new Map<string, number[]>();
     for (let i = 0; i < N; i++) {
       const list = positions.get(H[i]!);
@@ -420,6 +546,12 @@ export class FileMarks {
     }
     return { lines, read, marked, stale, notes, meanReadAge: read > 0 ? ageSum / read : undefined };
   }
+}
+
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 function pickCandidate(
