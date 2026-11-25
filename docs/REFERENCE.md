@@ -38,7 +38,7 @@ The editor's right-click menu has a **Patina** submenu with the same actions.
 - **Read** marks fade over `patina.read.fadeDays`. Other categories keep a fixed color.
 - Lines you type on become read, dated now. Their hover and end-of-line note say **Edited** (`patina.edited.label`) instead of **Read**. Marking such a line explicitly turns it back into Read.
 - **Notes:** any marked line can hold a note. See [Notes](#notes).
-- **Hover** a marked line to see its category, when it was marked and how far it has faded. If it's stale, the hover also says when the change was detected.
+- **Hover** a marked line to see its category, when it was marked and how far it has faded. If it's stale, the hover also says when the change was first detected and, if it changed again, most recently.
 - **Explorer badges:**
   - `✓` means the whole file is read.
   - `!` means it has stale lines.
@@ -140,7 +140,7 @@ The text comes from `patina.fold.summaryFormat`, a set of named segments joined 
 | `{lines}`, `{read}`, `{unread}`, `{readPercent}` | Non-blank lines, read lines (including lines you typed on), unread lines, read percentage |
 | `{readAge}`, `{readNewest}`, `{readOldest}` | Average, most recent and oldest read age (`5m`, `3h`, `2d`) |
 | `{edited}`, `{editedAge}`, `{editedNewest}` | Lines you typed on, their average and most recent age |
-| `{stale}`, `{staleNewest}` | Lines changed outside the editor, most recent detection age |
+| `{stale}`, `{staleNewest}` | Lines changed outside the editor, and how long ago the most recent change was detected |
 | `{categories}` | Per-category counts, such as `2 Questions, 1 Attend to next` (see `plural` under [Categories](#categories-and-keybindings)) |
 | `{cat.<id>}` | Count for one category, such as `{cat.question}` |
 | `{notes}`, `{noteList}` | Number of [notes](#notes) in the block (first line included), and the notes joined with ` \| `, as many as fit in `patina.notes.maxLength`, then `+N more` |
@@ -163,14 +163,14 @@ The cursor line shows a faint note about its mark (turn this off with `patina.an
 "patina.annotations.format": {
   "read": "{label} · {age} ago",
   "edited": "{label} · {age} ago",
-  "stale": "⚠ changed outside editor {staleAge} ago · was last {label|lower} {age} ago",
-  "staleUnmarked": ["⚠ changed outside editor {staleAge} ago", "{removed:line} deleted nearby"],
+  "stale": ["⚠ changed outside editor {staleAge} ago", "most recently {staleLatestAge} ago", "was last {label|lower} {age} ago"],
+  "staleUnmarked": ["⚠ changed outside editor {staleAge} ago", "most recently {staleLatestAge} ago", "{removed:line} deleted nearby"],
   "category": "{label} · {age} ago",
   "question": "❓ {date}"   // a category id gives that category its own text
 }
 ```
 
-`stale` is for marked lines that changed outside the editor. `staleUnmarked` is for lines that had no mark before they changed, in a tracked file.
+`stale` is for marked lines that changed outside the editor. `staleUnmarked` is for lines that had no mark before they changed, in a tracked file. A stale line that changes outside the editor again keeps the time of the first change and also records the latest one: `⚠ changed outside editor 17m ago · most recently 1m ago`.
 
 Each value is a string, or a list of segments joined with ` · `, using the same rules as the folded-block summary. A segment is left out when any placeholder in it has nothing to report. For example, `["⚠ changed {staleAge} ago", "{removed:line} deleted nearby"]` mentions deleted lines only when there are some. `"⚠ changed outside editor {staleAge} ago · was last {label|lower} {age} ago"` ends with `was last read 5h ago`.
 
@@ -181,7 +181,8 @@ Each value is a string, or a list of segments joined with ` · `, using the same
 | `{age}`, `{date}` | When the line was marked (`5h`, `2026-11-04 14:30`) |
 | `{faded}` | How far a read mark has faded, in percent |
 | `{note}` | The line's [note](#notes). Without it in the template, a note is appended |
-| `{staleAge}`, `{staleDate}` | When the change outside the editor was detected (stale only) |
+| `{staleAge}`, `{staleDate}` | When a change outside the editor was first detected (stale only) |
+| `{staleLatestAge}`, `{staleLatestDate}` | When a further change was most recently detected, if the line changed again after going stale |
 | `{removed}` | Lines deleted next to this one outside the editor (stale only) |
 
 **Labels:** `patina.read.label`, `patina.edited.label` and `patina.stale.label` name the three built-in kinds of mark. Categories get their labels from `patina.categories`. Labels appear in notes, hovers, the explorer tooltip and the **Mark Lines As…** picker.

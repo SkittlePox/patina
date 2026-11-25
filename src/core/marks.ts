@@ -19,6 +19,8 @@ export interface LineMark {
   c: string;
   /** Set when the line's content was changed by something other than the user typing (epoch ms of detection). */
   stale?: number;
+  /** When a further change outside the editor was last detected, if the line changed again after going stale. */
+  staleLatest?: number;
   /** Number of marked lines next to this one that were deleted by a foreign change. */
   removed?: number;
   /** A read mark created by the user's own typing rather than by marking the line explicitly. */
@@ -85,6 +87,19 @@ function inherit(m: LineMark): LineMark {
 
 function ctxAt(src: LineSource, i: number): string {
   return contextHash(i > 0 ? src.lineAt(i - 1) : undefined, i + 1 < src.lineCount ? src.lineAt(i + 1) : undefined);
+}
+
+/**
+ * Record a change outside the editor on a mark: the first one makes it stale, later ones update `staleLatest`.
+ * Returns whether the mark is newly stale.
+ */
+function flagOutsideChange(m: LineMark, now: number): boolean {
+  if (m.stale === undefined) {
+    m.stale = now;
+    return true;
+  }
+  m.staleLatest = now;
+  return false;
 }
 
 /** Fingerprints of every line, as stored in marks. */
@@ -358,10 +373,7 @@ export class FileMarks {
         m = { cat: UNMARKED, t: now, h: H[q], c: ctxAt(src, q) };
         this.lines[q] = m;
       }
-      if (m.stale === undefined) {
-        m.stale = now;
-        flagged++;
-      }
+      if (flagOutsideChange(m, now)) flagged++;
       return m;
     };
     for (const h of hunks) {
@@ -452,10 +464,7 @@ export class FileMarks {
     for (let k = 0; k < K; k++) if (matched[k] !== undefined) placed.set(matched[k]!, marks[k].m);
     let newlyStale = 0;
     const flagStale = (m: LineMark) => {
-      if (m.stale === undefined) {
-        m.stale = now;
-        newlyStale++;
-      }
+      if (flagOutsideChange(m, now)) newlyStale++;
     };
 
     for (let i = 0; i < K; ) {
@@ -477,8 +486,7 @@ export class FileMarks {
       const noteRemoved = (target: LineMark | undefined, count: number) => {
         if (!target || count <= 0) return;
         target.removed = (target.removed ?? 0) + count;
-        if (target.stale === undefined) newlyStale++;
-        target.stale ??= now;
+        flagStale(target);
       };
 
       if (available <= 0) {

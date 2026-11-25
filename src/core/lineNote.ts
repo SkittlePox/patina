@@ -11,8 +11,8 @@ export type LineNoteFormats = Record<string, NoteFormat>;
 export const DEFAULT_LINE_NOTE_FORMATS: LineNoteFormats = {
   read: '{label} · {age} ago',
   edited: '{label} · {age} ago',
-  stale: '⚠ changed outside editor {staleAge} ago · was last {label|lower} {age} ago',
-  staleUnmarked: ['⚠ changed outside editor {staleAge} ago', '{removed:line} deleted nearby'],
+  stale: ['⚠ changed outside editor {staleAge} ago', 'most recently {staleLatestAge} ago', 'was last {label|lower} {age} ago'],
+  staleUnmarked: ['⚠ changed outside editor {staleAge} ago', 'most recently {staleLatestAge} ago', '{removed:line} deleted nearby'],
   category: '{label} · {age} ago',
 };
 
@@ -54,6 +54,10 @@ export function lineNoteValues(m: LineMark, label: string, now: number, fadeMs: 
     v.set('staleLabel', staleLabel);
     v.set('staleAge', shortAge(Math.max(0, now - m.stale)));
     v.set('staleDate', formatTimestamp(m.stale));
+    if (m.staleLatest !== undefined) {
+      v.set('staleLatestAge', shortAge(Math.max(0, now - m.staleLatest)));
+      v.set('staleLatestDate', formatTimestamp(m.staleLatest));
+    }
     v.set('removed', m.removed ?? 0);
   }
   return v;

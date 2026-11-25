@@ -30,7 +30,8 @@ export class MarkHoverProvider implements vscode.HoverProvider {
       md.appendText(m.note);
     }
     if (m.stale !== undefined) {
-      const when = `${formatTimestamp(m.stale)} (${relativeAge(now - m.stale)})`;
+      const at = (t: number) => `${formatTimestamp(t)} (${relativeAge(now - t)})`;
+      const when = m.staleLatest === undefined ? at(m.stale) : `first ${at(m.stale)}, most recently ${at(m.staleLatest)}`;
       if (m.removed) {
         const n = m.removed;
         md.appendMarkdown(

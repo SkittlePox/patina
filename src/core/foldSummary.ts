@@ -36,7 +36,7 @@ export function blockStats(marks: FileMarks | undefined, src: LineSource, start:
     if (m.note !== undefined) s.notes.push(m.note);
     if (m.stale !== undefined) {
       s.stale++;
-      s.staleNewest = newest(s.staleNewest, Math.max(0, now - m.stale));
+      s.staleNewest = newest(s.staleNewest, Math.max(0, now - (m.staleLatest ?? m.stale)));
       continue;
     }
     const age = Math.max(0, now - m.t);

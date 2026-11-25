@@ -11,6 +11,8 @@ interface StoredRun {
   /** Space-separated context fingerprints, one per line. */
   x: string;
   st?: number;
+  /** Most recent further change outside the editor (`staleLatest`). */
+  sl?: number;
   rm?: number;
   /** Read by the user's own typing. */
   ed?: 1;
@@ -69,6 +71,7 @@ export function deserialize(text: string): Map<string, FileMarks> {
       hs.forEach((h, i) => {
         const m: LineMark = { cat: r.cat, t: r.t, h, c: xs[i] ?? '' };
         if (r.st !== undefined) m.stale = r.st;
+        if (r.sl !== undefined) m.staleLatest = r.sl;
         if (r.rm !== undefined) m.removed = r.rm;
         if (r.ed) m.edited = true;
         if (i === 0 && typeof r.n === 'string' && r.n !== '') m.note = r.n;
@@ -97,6 +100,7 @@ function toRuns(fm: FileMarks): StoredRun[] {
       cur.run.cat === m.cat &&
       cur.run.t === m.t &&
       cur.run.st === m.stale &&
+      cur.run.sl === m.staleLatest &&
       !!cur.run.ed === !!m.edited &&
       cur.run.rm === undefined &&
       m.removed === undefined &&
@@ -105,6 +109,7 @@ function toRuns(fm: FileMarks): StoredRun[] {
       flush();
       const run: StoredRun = { l: line, cat: m.cat, t: m.t, h: '', x: '' };
       if (m.stale !== undefined) run.st = m.stale;
+      if (m.staleLatest !== undefined) run.sl = m.staleLatest;
       if (m.removed !== undefined) run.rm = m.removed;
       if (m.edited) run.ed = 1;
       if (m.note !== undefined) run.n = m.note;

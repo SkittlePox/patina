@@ -919,3 +919,28 @@ test('tracked files: line note for a line that had no mark', () => {
   fm.mark(1, 1, READ, T1, src(['a', 'B']));
   assert.deepEqual([fm.get(1)!.cat, fm.get(1)!.stale], [READ, undefined]);
 });
+
+test('stale lines changed again: first and most recent detection are both kept', () => {
+  const H = 3_600_000;
+  const lines = ['a', 'b', 'c'];
+  const fm = tracked(lines);
+  fm.mark(0, 0, READ, T0, src(lines));
+  fm.validate(src(['A', 'B', 'c']), T1 - 2 * H); // a (read) and b (unmarked) change
+  assert.deepEqual([fm.get(0)!.stale, fm.get(0)!.staleLatest, fm.get(1)!.stale], [T1 - 2 * H, undefined, T1 - 2 * H]);
+  assert.equal(formatLineNote(DEFAULT_LINE_NOTE_FORMATS, fm.get(0)!, 'Read', T1, 1), '⚠ changed outside editor 2h ago · was last read 1d ago');
+  const r = fm.validate(src(['AA', 'BB', 'c']), T1 - H); // both change again
+  assert.equal(r.newlyStale, 0);
+  assert.deepEqual([fm.get(0)!.stale, fm.get(0)!.staleLatest], [T1 - 2 * H, T1 - H]);
+  assert.deepEqual([fm.get(1)!.stale, fm.get(1)!.staleLatest], [T1 - 2 * H, T1 - H]);
+  assert.equal(formatLineNote(DEFAULT_LINE_NOTE_FORMATS, fm.get(0)!, 'Read', T1, 1), '⚠ changed outside editor 2h ago · most recently 1h ago · was last read 1d ago');
+  assert.equal(formatLineNote(DEFAULT_LINE_NOTE_FORMATS, fm.get(1)!, 'Stale', T1, 1), '⚠ changed outside editor 2h ago · most recently 1h ago');
+  // Unchanged stale lines keep their times; folded summaries report the latest change.
+  fm.validate(src(['AA', 'BB', 'C']), T1);
+  assert.deepEqual([fm.get(0)!.staleLatest, fm.get(2)!.stale], [T1 - H, T1]);
+  assert.equal(summaryValues(blockStats(fm, src(['AA', 'BB', 'C']), 0, 1, T1), (c) => c, []).get('staleNewest'), '1h');
+  // Stored, and cleared by marking again.
+  const back = deserialize(serialize(new Map([['a.ts', fm]]))).get('a.ts')!;
+  assert.deepEqual(back.lines, fm.lines);
+  fm.mark(0, 1, READ, T1, src(['AA', 'BB', 'C']));
+  assert.deepEqual([fm.get(0)!.stale, fm.get(0)!.staleLatest], [undefined, undefined]);
+});
