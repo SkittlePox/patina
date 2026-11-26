@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EditChange, FileMarks, LineSource, READ, UNMARKED } from '../core/marks';
+import { EditChange, FileMarks, hashAll, LineSource, READ, UNMARKED } from '../core/marks';
 import { diffHunks } from '../core/diff';
+import { matchRenames, similarity } from '../core/renames';
 import { deserialize, serialize } from '../core/serialize';
 import { averageColors, interpolateStops, parseColor, quantizeColor } from '../core/color';
 import { gutterBarSvg } from '../core/gutter';
@@ -943,4 +944,42 @@ test('stale lines changed again: first and most recent detection are both kept',
   assert.deepEqual(back.lines, fm.lines);
   fm.mark(0, 1, READ, T1, src(['AA', 'BB', 'C']));
   assert.deepEqual([fm.get(0)!.stale, fm.get(0)!.staleLatest], [undefined, undefined]);
+});
+
+test('renames: similarity of a file to a missing tracked file', () => {
+  const code = ['def f(x):', '    return x', '', 'def g(y):', '    return y * 2', '', 'print(f(1))'];
+  const fm = tracked(code);
+  assert.equal(similarity(fm, hashAll(src(code))), 1);
+  const edited = [...code.slice(0, 4), '    return y * 3', '', 'print(g(1))'];
+  assert.equal(similarity(fm, hashAll(src(edited))), 3 / 5); // 5 distinct non-blank lines, 3 kept
+  assert.equal(similarity(fm, hashAll(src(['', 'unrelated', 'text']))), 0);
+  // Without a baseline, only the marked lines are known.
+  const legacy = new FileMarks();
+  legacy.mark(0, 1, READ, T0, src(code));
+  assert.equal(similarity(legacy, hashAll(src([...code, 'more', 'lines']))), 1);
+  assert.equal(similarity(new FileMarks(), hashAll(src(code))), 0);
+});
+
+test('renames: missing files pair with the most similar new file, once each', () => {
+  const a = file(10, 'alpha');
+  const b = file(10, 'beta');
+  const missing = [
+    { key: 'old/a.ts', name: 'a.ts', marks: tracked(a) },
+    { key: 'old/b.ts', name: 'b.ts', marks: tracked(b) },
+  ];
+  const created = [
+    { key: 'new/b.ts', name: 'b.ts', lines: hashAll(src([...b.slice(0, 8), 'x', 'y'])) },
+    { key: 'new/a-copy.ts', name: 'a-copy.ts', lines: hashAll(src(a)) },
+    { key: 'new/a.ts', name: 'a.ts', lines: hashAll(src(a)) },
+    { key: 'new/other.ts', name: 'other.ts', lines: hashAll(src(file(10, 'gamma'))) },
+  ];
+  assert.deepEqual(
+    matchRenames(missing, created).map((p) => [p.from, p.to]),
+    [
+      ['old/a.ts', 'new/a.ts'], // same similarity as a-copy.ts, but keeps the name
+      ['old/b.ts', 'new/b.ts'],
+    ],
+  );
+  // Too different: stays missing.
+  assert.deepEqual(matchRenames([missing[0]], [{ key: 'x', name: 'a.ts', lines: hashAll(src(file(10, 'zeta'))) }]), []);
 });

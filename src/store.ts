@@ -299,6 +299,18 @@ export class MarkStore implements vscode.Disposable {
   }
 }
 
+/** Glob of what file searches skip: `files.exclude`, `search.exclude`, `.git` and the storage file. */
+export function excludeGlob(): string {
+  const keys = new Set<string>(['**/.git/**']);
+  for (const section of ['files.exclude', 'search.exclude']) {
+    const obj = vscode.workspace.getConfiguration().get<Record<string, unknown>>(section) ?? {};
+    for (const [k, v] of Object.entries(obj)) if (v === true) keys.add(k);
+  }
+  const storageFile = vscode.workspace.getConfiguration('patina').get<string>('storageFile');
+  if (storageFile) keys.add(`**/${storageFile}`);
+  return `{${[...keys].join(',')}}`;
+}
+
 export function relativePath(base: vscode.Uri, uri: vscode.Uri): string | undefined {
   const b = base.path.endsWith('/') ? base.path : base.path + '/';
   return uri.path.startsWith(b) ? uri.path.slice(b.length) : undefined;

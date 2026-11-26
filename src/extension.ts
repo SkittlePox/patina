@@ -4,6 +4,7 @@ import { PatinaConfig, readConfig } from './config';
 import { DecorationRenderer } from './decorations';
 import { ExplorerDecorations } from './explorer';
 import { MarkHoverProvider } from './hover';
+import { RenameDetector } from './renames';
 import { MarkStore } from './store';
 import { ChangeTracker } from './tracker';
 
@@ -26,6 +27,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
 
   const tracker = new ChangeTracker(store, log);
   tracker.start();
+  const renames = new RenameDetector(store, tracker, log);
+  renames.start();
   const renderer = new DecorationRenderer(store, cfg, vscode.Uri.joinPath(context.globalStorageUri, 'gutter').fsPath);
   const explorer = new ExplorerDecorations(store, getConfig);
 
@@ -33,11 +36,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
     log,
     store,
     tracker,
+    renames,
     renderer,
     explorer,
     vscode.window.registerFileDecorationProvider(explorer),
     vscode.languages.registerHoverProvider({ scheme: 'file' }, new MarkHoverProvider(store, getConfig)),
-    ...registerCommands(store, tracker, getConfig),
+    ...registerCommands(store, tracker, renames, getConfig),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('patina')) return;
       const storageChanged = e.affectsConfiguration('patina.storageFile');
@@ -63,6 +67,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
   const r = await tracker.validateAll('changed while editor was closed');
   log.appendLine(`Validated ${r.files} file(s); ${r.stale} line(s) newly stale.`);
   renderer.renderAll();
+  // Files that went missing while the editor was closed may have been renamed or moved.
+  void renames.scanAtStartup();
   return { store, tracker, renderer };
 }
 

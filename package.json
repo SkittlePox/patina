@@ -78,6 +78,11 @@
         "category": "Patina"
       },
       {
+        "command": "patina.moveMarksHere",
+        "title": "Move Marks Here from a Missing File…",
+        "category": "Patina"
+      },
+      {
         "command": "patina.revalidateAll",
         "title": "Re-check All Marks Against Current File Contents",
         "category": "Patina"
@@ -141,6 +146,10 @@
         {
           "command": "patina.clearFileMarks",
           "group": "3_file@3"
+        },
+        {
+          "command": "patina.moveMarksHere",
+          "group": "3_file@4"
         }
       ],
       "explorer/context": [
@@ -165,6 +174,11 @@
         {
           "command": "patina.clearFileMarks",
           "group": "2_clear@1"
+        },
+        {
+          "command": "patina.moveMarksHere",
+          "group": "3_move@1",
+          "when": "!explorerResourceIsFolder"
         }
       ],
       "commandPalette": [

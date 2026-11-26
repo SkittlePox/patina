@@ -7,6 +7,7 @@
 - [Notes](#notes)
 - [Settings](#settings)
 - [What gets tracked](#what-gets-tracked)
+- [Renames and moves](#renames-and-moves)
 - [How change detection works](#how-change-detection-works)
 - [Known limitations](#known-limitations)
 - [Storage](#storage)
@@ -26,6 +27,7 @@
 | Mark whole file(s)/folder(s) | explorer menu → Patina | `Patina: Mark Whole File(s) as Read` / `…As…` |
 | Track file(s)/folder(s) without marking them | explorer menu → Patina | `Patina: Track Changes in File(s)` |
 | Clear file(s)/folder(s) and stop tracking them | explorer menu → Patina | `Patina: Clear All Marks and Stop Tracking File(s)` |
+| Give a file the marks of a tracked file that's gone | explorer or editor menu → Patina | `Patina: Move Marks Here from a Missing File…` |
 | Re-check everything | — | `Patina: Re-check All Marks Against Current File Contents` |
 
 The editor's right-click menu has a **Patina** submenu with the same actions.
@@ -250,6 +252,17 @@ To keep generated files out entirely, list them in `patina.exclude`, ideally in 
 
 **Effect:** excluded files never get marks from typing, mark commands or folder marking. Marks they already have are hidden but kept, so they come back if you remove the pattern.
 
+## Renames and moves
+
+Renames and moves made inside the editor (the explorer, refactorings) are followed directly.
+
+Renames made outside it, such as `git mv`, `mv` or an agent's, look like a tracked file being deleted and a new file appearing. Patina pairs them up by content:
+- **While the editor is open:** when a tracked file disappears, Patina compares it with files created within the last two minutes that aren't tracked. If at least half of their distinct non-blank lines are the same, the marks move to the new path. The file is then checked like any other outside change, so lines edited along with the move go stale. If two new files match equally well, the one with the same name wins.
+- **At startup:** for tracked files that went missing while the editor was closed, Patina looks for untracked files with the same name in the same workspace folder and pairs them the same way.
+- **By hand:** if a rename wasn't recognised, open the new file (or right-click it in the explorer) and run **Patina: Move Marks Here from a Missing File…**. It lists tracked files that no longer exist, most similar first, and replaces any marks the file already has (after asking).
+
+The Patina output channel logs each move. Marks of a deleted file that never reappears stay in storage, so they can still be moved later.
+
 ## How change detection works
 
 Each marked line stores a fingerprint of its own text and a fingerprint of the lines around it. Each tracked file also has a baseline: a fingerprint of every line, as of the last content Patina accepted. Your edits in the editor update the baseline as you make them. Every change is classified as one of three kinds.
@@ -305,7 +318,7 @@ The invariant: a line changed by a foreign edit is never shown as freshly read.
 - **Encodings.** Closed files are checked by decoding their bytes as UTF-8. A file in another encoding with non-ASCII characters may show false stale lines.
 - **New files aren't tracked.** A file an agent creates, even inside a tracked folder, isn't tracked until you mark it, type in it or track it.
 - **Moved blocks.** When code is moved outside the editor, the diff shows one side of the move as deleted and the other as added, so the moved lines go stale.
-- **Renames outside the editor.** `git mv` or renames made outside the editor lose the marks for the old path. Renames inside the editor are followed.
+- **Renames outside the editor are matched by content.** See [Renames and moves](#renames-and-moves). A file that's renamed and heavily rewritten at once isn't recognised; use **Move Marks Here from a Missing File…**.
 - **Multi-cursor edits** mark every line they touch as read. The changed-content check only applies to single edits.
 
 ## Storage

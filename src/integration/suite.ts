@@ -162,6 +162,19 @@ export async function run(): Promise<void> {
     assert.equal(api.store.get(c), undefined, 'clearing all marks stops tracking');
   });
 
+  await step('a file renamed outside the editor (like git mv) keeps its marks', async () => {
+    const from = vscode.Uri.joinPath(ws, 'moved-from.txt');
+    const to = vscode.Uri.joinPath(ws, 'sub', 'moved-to.txt');
+    fs.writeFileSync(from.fsPath, ['alpha', 'beta', 'gamma', 'delta'].join('\n') + '\n');
+    await vscode.commands.executeCommand('patina.markFileRead', from);
+    assert.ok(api.store.get(from)?.hasMarks);
+    fs.renameSync(from.fsPath, to.fsPath);
+    await waitFor(() => api.store.get(to) !== undefined, 'marks to follow the move');
+    assert.equal(api.store.get(from), undefined);
+    assert.equal(api.store.get(to)!.get(0)?.cat, 'read');
+    assert.deepEqual(staleIn(to), []);
+  });
+
   await step('folded block shows a summary of its contents', async () => {
     const f = vscode.Uri.joinPath(ws, 'fold.txt');
     fs.writeFileSync(f.fsPath, ['block:', '  one', '  two', '  three', '  four', '  five', 'after'].join('\n') + '\n');

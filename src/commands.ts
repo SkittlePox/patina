@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { FileMarks, linesFromText, LineSource, normalizeNote, READ } from './core/marks';
 import { categoryLabel, PatinaConfig } from './config';
-import { MarkStore } from './store';
+import { excludeGlob, MarkStore } from './store';
+import { RenameDetector } from './renames';
 import { ChangeTracker, decodeText, docSource } from './tracker';
 
 const CONFIRM_FILE_COUNT = 300;
@@ -14,6 +15,7 @@ type NoteArg = { uri?: string; line?: number } | undefined;
 export function registerCommands(
   store: MarkStore,
   tracker: ChangeTracker,
+  renames: RenameDetector,
   getConfig: () => PatinaConfig,
 ): vscode.Disposable[] {
   const reg = vscode.commands.registerCommand;
@@ -35,6 +37,7 @@ export function registerCommands(
     }),
     reg('patina.trackFiles', (uri?: vscode.Uri, uris?: vscode.Uri[]) => trackFiles(store, uri, uris)),
     reg('patina.clearFileMarks', (uri?: vscode.Uri, uris?: vscode.Uri[]) => clearFiles(store, uri, uris)),
+    reg('patina.moveMarksHere', (uri?: vscode.Uri) => moveMarksHere(store, renames, uri)),
     reg('patina.revalidateAll', async () => {
       const r = await tracker.validateAll('manual re-check');
       void vscode.window.showInformationMessage(
@@ -185,17 +188,6 @@ async function isDirectory(uri: vscode.Uri): Promise<boolean> {
   }
 }
 
-function excludeGlob(): string {
-  const keys = new Set<string>(['**/.git/**']);
-  for (const section of ['files.exclude', 'search.exclude']) {
-    const obj = vscode.workspace.getConfiguration().get<Record<string, unknown>>(section) ?? {};
-    for (const [k, v] of Object.entries(obj)) if (v === true) keys.add(k);
-  }
-  const storageFile = vscode.workspace.getConfiguration('patina').get<string>('storageFile');
-  if (storageFile) keys.add(`**/${storageFile}`);
-  return `{${[...keys].join(',')}}`;
-}
-
 /** Expand folders into files (respecting files.exclude and search.exclude). */
 async function expandTargets(store: MarkStore, targets: vscode.Uri[]): Promise<vscode.Uri[]> {
   const out = new Map<string, vscode.Uri>();
@@ -324,6 +316,41 @@ function report(msg: string, skipped: number): void {
   if (skipped) msg += ` Skipped ${skipped} (binary, too large, or outside the workspace).`;
   vscode.window.setStatusBarMessage(msg, 4000);
   if (skipped) void vscode.window.showInformationMessage(msg);
+}
+
+/** Give a file the marks of a tracked file that no longer exists (renamed or moved outside the editor). */
+async function moveMarksHere(store: MarkStore, renames: RenameDetector, uri: vscode.Uri | undefined): Promise<void> {
+  const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
+  if (!target) return;
+  if (target.scheme !== 'file' || !vscode.workspace.getWorkspaceFolder(target) || store.isExcluded(target) || (await isDirectory(target))) {
+    void vscode.window.showWarningMessage('Patina can only move marks to a file inside an open workspace folder that isn\'t excluded.');
+    return;
+  }
+  const missing = await renames.missingFiles(target);
+  if (missing.length === 0) {
+    void vscode.window.showInformationMessage('Patina: no tracked files are missing, so there are no marks to move.');
+    return;
+  }
+  const items = missing.map((m) => ({
+    label: vscode.workspace.asRelativePath(m.uri),
+    description: m.score === undefined ? undefined : `${Math.round(m.score * 100)}% similar`,
+    uri: m.uri,
+  }));
+  const pick = await vscode.window.showQuickPick(items, {
+    title: `Patina: move marks to ${vscode.workspace.asRelativePath(target)}`,
+    placeHolder: 'Tracked file that no longer exists',
+  });
+  if (!pick) return;
+  if (store.get(target)) {
+    const ok = await vscode.window.showWarningMessage(
+      `${vscode.workspace.asRelativePath(target)} already has marks. Replace them with the marks from ${pick.label}?`,
+      { modal: true },
+      'Replace Marks',
+    );
+    if (ok !== 'Replace Marks') return;
+  }
+  await renames.moveMarks(pick.uri, target);
+  vscode.window.setStatusBarMessage(`Patina: moved the marks from ${pick.label}.`, 4000);
 }
 
 async function clearFiles(store: MarkStore, uri: vscode.Uri | undefined, uris: vscode.Uri[] | undefined): Promise<void> {

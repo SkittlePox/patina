@@ -32,6 +32,8 @@ Claude Code or any other tool can work in the files you're reading. Whatever it 
 
 To watch files you haven't read yet, right-click them, or a folder, in the explorer and choose **Patina → Track Changes in File(s)**. Changes made outside the editor then show up in them too.
 
+When an agent or `git mv` renames or moves a file, its marks follow it to the new path. If Patina doesn't recognise the move, open the new file and run **Patina: Move Marks Here from a Missing File…**.
+
 You can exclude logs, build output and other generated files so they're never tracked.
 
 ## At a glance
