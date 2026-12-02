@@ -561,12 +561,17 @@
           "type": "integer",
           "minimum": 1,
           "default": 5,
-          "markdownDescription": "Folded blocks that hide fewer lines than this (such as a short argument list) show their summary only while the cursor is on their first line. They still get the blended highlight."
+          "markdownDescription": "Folded blocks that hide fewer lines than this (such as a short loop or argument list) show their summary only while the cursor is on their first line. They still get the blended highlight. Folded classes, functions and methods always show theirs (see `#patina.fold.definitions#`)."
         },
         "patina.fold.parameterLists": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "Treat folded parameter lists of function and method definitions like any other block. When off, they're treated like blocks smaller than `#patina.fold.summaryMinLines#`: the summary shows only while the cursor is on their first line. A fold counts as a parameter list when its first line ends inside an open `(` and the language reports a function, method or constructor named on that line (this needs the language's extension to provide document symbols)."
+        },
+        "patina.fold.definitions": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Always show the summary of a folded class, function, method or other definition (struct, interface, enum), however few lines it hides, instead of applying `#patina.fold.summaryMinLines#`. A fold counts as a definition when the language reports one named on its first line. Folded parameter lists follow `#patina.fold.parameterLists#` instead."
         },
         "patina.fold.staleWeight": {
           "type": "number",

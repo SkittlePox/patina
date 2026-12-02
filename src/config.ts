@@ -51,6 +51,8 @@ export interface PatinaConfig {
   foldSummaryMinLines: number;
   /** Whether folded parameter lists of function/method definitions are treated like other blocks (else like small ones). */
   foldSummaryParameterLists: boolean;
+  /** Folded classes, functions, methods and other definitions always get a summary, whatever their size. */
+  foldSummaryDefinitions: boolean;
   /** Show the note on every stale line, not just the cursor line. */
   showStaleAnnotations: boolean;
   /** Show the user's notes on every line that has one, not just the cursor line. */
@@ -104,6 +106,7 @@ export function readConfig(): PatinaConfig {
     foldHighlight: c.get<boolean>('fold.highlight') ?? true,
     foldSummaryMinLines: Math.max(1, Math.floor(c.get<number>('fold.summaryMinLines') ?? 5)),
     foldSummaryParameterLists: c.get<boolean>('fold.parameterLists') ?? false,
+    foldSummaryDefinitions: c.get<boolean>('fold.definitions') ?? true,
     showStaleAnnotations: c.get<boolean>('annotations.staleLines') ?? false,
     showNotesOnAllLines: c.get<boolean>('notes.allLines') ?? true,
     noteDisplay: {

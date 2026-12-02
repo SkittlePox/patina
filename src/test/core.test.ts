@@ -9,7 +9,7 @@ import { gutterBarSvg } from '../core/gutter';
 import { PALETTES, resolveColors } from '../core/palettes';
 import { changedSpans, DocShadow, isAtCursors } from '../core/typing';
 import { compileExcludes, globToRegExp } from '../core/glob';
-import { blockStats, foldedGaps, formatSummary, lastUnclosedBracket, noteList, summaryValues } from '../core/foldSummary';
+import { blockStats, foldedGaps, formatSummary, isMinorFold, lastUnclosedBracket, noteList, summaryValues } from '../core/foldSummary';
 import { DEFAULT_LINE_NOTE_FORMATS, formatLineNote, formatNoteOnly } from '../core/lineNote';
 
 const T0 = 1_700_000_000_000;
@@ -982,4 +982,15 @@ test('renames: missing files pair with the most similar new file, once each', ()
   );
   // Too different: stays missing.
   assert.deepEqual(matchRenames([missing[0]], [{ key: 'x', name: 'a.ts', lines: hashAll(src(file(10, 'zeta'))) }]), []);
+});
+
+test('fold: small definitions keep their summary; small loops and parameter lists do not', () => {
+  const opts = { minLines: 5, parameterLists: false, definitions: true };
+  assert.equal(isMinorFold(3, 'definition', opts), false); // a short dataclass or function
+  assert.equal(isMinorFold(3, 'other', opts), true); // a short for loop
+  assert.equal(isMinorFold(8, 'other', opts), false);
+  assert.equal(isMinorFold(8, 'parameterList', opts), true);
+  assert.equal(isMinorFold(8, 'parameterList', { ...opts, parameterLists: true }), false);
+  assert.equal(isMinorFold(3, 'parameterList', { ...opts, parameterLists: true }), true);
+  assert.equal(isMinorFold(3, 'definition', { ...opts, definitions: false }), true);
 });

@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { gutterBarSvg } from './core/gutter';
 import { hashLine } from './core/hash';
 import { averageColors, formatColor, interpolateStops, parseColor, quantizeColor, RGBA, withMinAlpha } from './core/color';
-import { blockStats, FoldedGap, foldedGaps, formatSummary, lastUnclosedBracket, summaryValues } from './core/foldSummary';
+import { blockStats, FoldedGap, foldedGaps, FoldKind, formatSummary, isMinorFold, lastUnclosedBracket, summaryValues } from './core/foldSummary';
 import { FileMarks, LineMark, LineSource, READ } from './core/marks';
 import { ResolvedSet } from './core/palettes';
 import { formatLineNote, formatNoteOnly } from './core/lineNote';
@@ -37,8 +37,8 @@ export class DecorationRenderer implements vscode.Disposable {
   private pending = new Set<vscode.TextEditor>();
   /** Folded blocks each editor's highlights were last drawn for. */
   private renderedGaps = new WeakMap<vscode.TextEditor, string>();
-  /** Function/method name lines per document, for recognising folded parameter lists. */
-  private symbols = new Map<string, { version: number; lines?: Set<number>; pending: boolean }>();
+  /** Definition name lines per document (true: a function, method or constructor), for classifying folds. */
+  private symbols = new Map<string, { version: number; lines?: Map<number, boolean>; pending: boolean }>();
   private flushScheduled = false;
   private readonly timer: NodeJS.Timeout;
 
@@ -154,47 +154,47 @@ export class DecorationRenderer implements vscode.Disposable {
   }
 
   /**
-   * Folded blocks currently hidden in an editor. Minor ones (smaller than the minimum, or parameter lists unless
-   * those are summarized in full) show their summary only on the cursor line.
+   * Folded blocks currently hidden in an editor. Minor ones (see `isMinorFold`) show their summary only on the
+   * cursor line.
    */
   private gapsOf(editor: vscode.TextEditor): (FoldedGap & { minor: boolean })[] {
     const doc = editor.document;
-    const min = this.cfg.foldSummaryMinLines;
+    const opts = { minLines: this.cfg.foldSummaryMinLines, parameterLists: this.cfg.foldSummaryParameterLists, definitions: this.cfg.foldSummaryDefinitions };
     return foldedGaps(editor.visibleRanges.map((r) => ({ start: r.start.line, end: r.end.line })))
       .filter((g) => g.header < doc.lineCount)
-      .map((g) => ({
-        ...g,
-        minor: g.end - g.start + 1 < min || (!this.cfg.foldSummaryParameterLists && this.isParameterListFold(doc, g.header)),
-      }));
+      .map((g) => ({ ...g, minor: isMinorFold(g.end - g.start + 1, this.foldKind(doc, g.header), opts) }));
   }
 
   /**
-   * Whether a fold starting at `header` is a function or method definition's parameter list: the line ends
-   * inside an open `(` and the language's symbol provider has a function, method or constructor named there.
+   * What a fold starting at `header` is: a function or method's parameter list (the line ends inside an open `(`
+   * and the language's symbol provider has a function, method or constructor named there), a definition (a class,
+   * function, method or similar is named there), or something else.
    */
-  private isParameterListFold(doc: vscode.TextDocument, header: number): boolean {
-    if (lastUnclosedBracket(doc.lineAt(header).text) !== '(') return false;
-    return this.definitionLines(doc)?.has(header) ?? false;
+  private foldKind(doc: vscode.TextDocument, header: number): FoldKind {
+    const fn = this.definitionLines(doc)?.get(header);
+    if (fn === undefined) return 'other';
+    return fn && lastUnclosedBracket(doc.lineAt(header).text) === '(' ? 'parameterList' : 'definition';
   }
 
   /**
-   * Lines where functions, methods and constructors are named, from the language's symbol provider. Fetched in
-   * the background and cached per document version; until a fetch finishes the previous result (if any) is used.
+   * Lines where definitions are named, from the language's symbol provider, mapped to whether it's a function,
+   * method or constructor. Fetched in the background and cached per document version; until a fetch finishes the
+   * previous result (if any) is used.
    */
-  private definitionLines(doc: vscode.TextDocument): Set<number> | undefined {
+  private definitionLines(doc: vscode.TextDocument): Map<number, boolean> | undefined {
     const key = doc.uri.toString();
     const cached = this.symbols.get(key);
     if (cached && (cached.version === doc.version || cached.pending)) return cached.lines;
     const version = doc.version;
     this.symbols.set(key, { version: cached?.version ?? -1, lines: cached?.lines, pending: true });
-    const done = (lines: Set<number>) => {
+    const done = (lines: Map<number, boolean>) => {
       this.symbols.set(key, { version, lines, pending: false });
-      const changed = !cached?.lines || cached.lines.size !== lines.size || [...lines].some((l) => !cached.lines!.has(l));
+      const changed = !cached?.lines || cached.lines.size !== lines.size || [...lines].some(([l, fn]) => cached.lines!.get(l) !== fn);
       if (changed) for (const ed of vscode.window.visibleTextEditors) if (ed.document.uri.toString() === key) this.schedule(ed);
     };
     vscode.commands
       .executeCommand<(vscode.DocumentSymbol | vscode.SymbolInformation)[] | undefined>('vscode.executeDocumentSymbolProvider', doc.uri)
-      .then((syms) => done(definitionNameLines(syms ?? [])), () => done(new Set()));
+      .then((syms) => done(definitionNameLines(syms ?? [])), () => done(new Map()));
     return cached?.lines;
   }
 
@@ -369,17 +369,25 @@ export class DecorationRenderer implements vscode.Disposable {
   }
 }
 
-const DEFINITION_KINDS = new Set([vscode.SymbolKind.Function, vscode.SymbolKind.Method, vscode.SymbolKind.Constructor]);
+const FUNCTION_KINDS = new Set([vscode.SymbolKind.Function, vscode.SymbolKind.Method, vscode.SymbolKind.Constructor]);
+const TYPE_KINDS = new Set([vscode.SymbolKind.Class, vscode.SymbolKind.Struct, vscode.SymbolKind.Interface, vscode.SymbolKind.Enum]);
 
-/** Name lines of every function, method and constructor in a symbol provider's result (tree or flat). */
-function definitionNameLines(syms: readonly (vscode.DocumentSymbol | vscode.SymbolInformation)[]): Set<number> {
-  const lines = new Set<number>();
+/**
+ * Name lines of every definition in a symbol provider's result (tree or flat): functions, methods and
+ * constructors (mapped to true) and classes, structs, interfaces and enums (false).
+ */
+function definitionNameLines(syms: readonly (vscode.DocumentSymbol | vscode.SymbolInformation)[]): Map<number, boolean> {
+  const lines = new Map<number, boolean>();
+  const add = (kind: vscode.SymbolKind, line: number) => {
+    if (FUNCTION_KINDS.has(kind)) lines.set(line, true);
+    else if (TYPE_KINDS.has(kind) && !lines.has(line)) lines.set(line, false);
+  };
   const visit = (s: vscode.DocumentSymbol | vscode.SymbolInformation) => {
     if ('selectionRange' in s) {
-      if (DEFINITION_KINDS.has(s.kind)) lines.add(s.selectionRange.start.line);
+      add(s.kind, s.selectionRange.start.line);
       s.children?.forEach(visit);
-    } else if (DEFINITION_KINDS.has(s.kind)) {
-      lines.add(s.location.range.start.line);
+    } else {
+      add(s.kind, s.location.range.start.line);
     }
   };
   syms.forEach(visit);

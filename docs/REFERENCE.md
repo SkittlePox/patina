@@ -120,7 +120,9 @@ When you fold a block, the end of its first line shows a summary of the marks in
 Contents 60% read · avg 3h ago · 2 Questions · ⚠ 1 line changed outside editor · most recently 2h ago · ✎ why twice?
 ```
 
-The summary replaces the first line's own end-of-line note. Its note, if any, is listed with the block's notes. Blocks that hide fewer than `patina.fold.summaryMinLines` lines (default 5), such as a short argument list, show their summary only while the cursor is on their first line. They still get the blended highlight.
+The summary replaces the first line's own end-of-line note. Its note, if any, is listed with the block's notes. Blocks that hide fewer than `patina.fold.summaryMinLines` lines (default 5), such as a short loop or argument list, show their summary only while the cursor is on their first line. They still get the blended highlight.
+
+Folded definitions are the exception: a folded class, function, method, constructor, struct, interface or enum always shows its summary, however short it is, so a small dataclass still gets one. A fold counts as a definition when the language reports one named on its first line. Turn off `patina.fold.definitions` to apply the size limit to them too.
 
 Folded parameter lists of function and method definitions are treated the same way, whatever their size. Turn on `patina.fold.parameterLists` to treat them like any other block. A fold counts as a parameter list when its first line ends inside an open `(` and the language reports a function, method or constructor named on that line. That excludes folded call arguments, but it needs the language's extension to provide document symbols (Python, TypeScript and most others do). Set `patina.fold.summary` to `cursorLine` to show summaries only on the cursor line, or `off` to hide them. Summaries appear only in files Patina tracks.
 
@@ -219,6 +221,7 @@ The end-of-line note uses the theme color `patina.annotationForeground`, which y
 | `patina.fold.highlight` | `true` | Tint a folded block's first line with the average color of its lines |
 | `patina.fold.summaryMinLines` | `5` | Smaller folded blocks show their summary only on the cursor line |
 | `patina.fold.parameterLists` | `false` | Treat folded parameter lists like other blocks instead of like small ones |
+| `patina.fold.definitions` | `true` | Always summarize folded classes, functions, methods and other definitions, whatever their size |
 | `patina.fold.staleWeight` | `10` | How many lines each stale line counts as in the blended highlight |
 | `patina.showInOverviewRuler` | `true` | Show marks in the scrollbar |
 | `patina.explorer.enabled` | `true` | |

@@ -151,6 +151,24 @@ export function formatSummary(segments: readonly string[], values: ReadonlyMap<s
   return out.join(' · ');
 }
 
+/** What a folded block's first line is, as far as summaries go. */
+export type FoldKind = 'parameterList' | 'definition' | 'other';
+
+/**
+ * Whether a folded block counts as minor (its summary shows only on the cursor line): a parameter list unless
+ * those are summarized like other blocks; never a definition (class, function, method…) when definitions are
+ * always summarized; otherwise when it hides fewer than `minLines` lines.
+ */
+export function isMinorFold(
+  hiddenLines: number,
+  kind: FoldKind,
+  opts: { minLines: number; parameterLists: boolean; definitions: boolean },
+): boolean {
+  if (kind === 'parameterList') return !opts.parameterLists || hiddenLines < opts.minLines;
+  if (kind === 'definition' && opts.definitions) return false;
+  return hiddenLines < opts.minLines;
+}
+
 /** A folded block: `header` is its visible first line, `start`..`end` the hidden lines. */
 export interface FoldedGap {
   header: number;
