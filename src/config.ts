@@ -62,6 +62,8 @@ export interface PatinaConfig {
   showInOverviewRuler: boolean;
   highlightStyle: HighlightStyle;
   explorerEnabled: boolean;
+  /** Show highlights and end-of-line text in editors. Off: marks are still tracked, just not drawn. */
+  highlightsEnabled: boolean;
   storageFile: string;
   /** Whether a workspace-relative path is excluded by `patina.exclude`. */
   isExcluded: (relPath: string) => boolean;
@@ -112,6 +114,7 @@ export function readConfig(): PatinaConfig {
     showInOverviewRuler: c.get<boolean>('showInOverviewRuler') ?? true,
     highlightStyle: HIGHLIGHT_STYLES.find((h) => h === c.get<string>('highlightStyle')) ?? 'background',
     explorerEnabled: c.get<boolean>('explorer.enabled') ?? true,
+    highlightsEnabled: c.get<boolean>('highlights.enabled') ?? true,
     storageFile: c.get<string>('storageFile') || '.vscode/patina.json',
     isExcluded: compileExcludes(c.get<string[]>('exclude') ?? []),
   };

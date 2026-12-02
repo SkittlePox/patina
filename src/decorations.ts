@@ -100,6 +100,12 @@ export class DecorationRenderer implements vscode.Disposable {
   }
 
   private render(editor: vscode.TextEditor): void {
+    if (!this.cfg.highlightsEnabled) {
+      // Hidden: draw nothing (marks are still tracked and come back when shown again).
+      for (const type of this.types.values()) editor.setDecorations(type, []);
+      editor.setDecorations(this.annotationType, []);
+      return;
+    }
     const doc = editor.document;
     const marks = this.store.get(doc.uri);
     const gaps = this.gapsOf(editor);
@@ -240,6 +246,7 @@ export class DecorationRenderer implements vscode.Disposable {
   }
 
   private renderAnnotation(editor: vscode.TextEditor): void {
+    if (!this.cfg.highlightsEnabled) return;
     const notes = this.annotations(editor);
     editor.setDecorations(
       this.annotationType,

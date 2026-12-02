@@ -31,6 +31,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
   renames.start();
   const renderer = new DecorationRenderer(store, cfg, vscode.Uri.joinPath(context.globalStorageUri, 'gutter').fsPath);
   const explorer = new ExplorerDecorations(store, getConfig);
+  // Shown only while highlights are hidden, as a reminder and a way back.
+  const hiddenItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  hiddenItem.text = '$(eye-closed) Patina';
+  hiddenItem.tooltip = 'Patina highlights are hidden (marks are still tracked). Click to show them.';
+  hiddenItem.command = 'patina.toggleHighlights';
+  const updateHiddenItem = () => (cfg.highlightsEnabled ? hiddenItem.hide() : hiddenItem.show());
+  updateHiddenItem();
 
   context.subscriptions.push(
     log,
@@ -39,6 +46,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
     renames,
     renderer,
     explorer,
+    hiddenItem,
     vscode.window.registerFileDecorationProvider(explorer),
     vscode.languages.registerHoverProvider({ scheme: 'file' }, new MarkHoverProvider(store, getConfig)),
     ...registerCommands(store, tracker, renames, getConfig),
@@ -48,6 +56,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
       const excludeChanged = e.affectsConfiguration('patina.exclude');
       cfg = readConfig();
       renderer.applyConfig(cfg);
+      updateHiddenItem();
       explorer.refreshAll();
       // Files that just stopped being excluded may have changed while hidden.
       if (excludeChanged) void tracker.validateAll('exclusions changed').then(() => renderer.renderAll());

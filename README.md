@@ -85,6 +85,7 @@ cursor --install-extension patina-*.vsix    # or: code --install-extension …
 | `ctrl+alt+q` | Mark as a question |
 | `ctrl+alt+m` | Add or edit a note on the line |
 | `ctrl+alt+u` | Clear marks |
+| `ctrl+alt+h` | Hide or show highlights everywhere (marks are still tracked) |
 
 To mark a whole file or folder, right-click it in the explorer and choose **Patina**.
 

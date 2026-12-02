@@ -48,6 +48,11 @@
         "category": "Patina"
       },
       {
+        "command": "patina.toggleHighlights",
+        "title": "Toggle Highlights",
+        "category": "Patina"
+      },
+      {
         "command": "patina.editNote",
         "title": "Add or Edit Note on Line…",
         "category": "Patina"
@@ -150,6 +155,10 @@
         {
           "command": "patina.moveMarksHere",
           "group": "3_file@4"
+        },
+        {
+          "command": "patina.toggleHighlights",
+          "group": "4_view@1"
         }
       ],
       "explorer/context": [
@@ -237,6 +246,10 @@
         "command": "patina.clearMarks",
         "key": "ctrl+alt+u",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "patina.toggleHighlights",
+        "key": "ctrl+alt+h"
       }
     ],
     "configuration": {
@@ -575,6 +588,11 @@
           ],
           "default": "background",
           "description": "How marked lines are highlighted."
+        },
+        "patina.highlights.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show Patina's highlights, scrollbar marks and end-of-line text in editors. When off, marks are still tracked (including changes made outside the editor), and explorer badges and hovers still work. Toggle with **Patina: Toggle Highlights** (`ctrl+alt+h`)."
         },
         "patina.showInOverviewRuler": {
           "type": "boolean",

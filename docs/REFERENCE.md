@@ -24,6 +24,7 @@
 | Add or edit a note on the line | `ctrl+alt+m` | `Patina: Add or Edit Note on Line…` |
 | Remove the line's note | — | `Patina: Remove Note on Line` |
 | Clear marks on selected lines | `ctrl+alt+u` | `Patina: Clear Marks on Lines` |
+| Hide or show highlights in every editor | `ctrl+alt+h` | `Patina: Toggle Highlights` |
 | Mark whole file(s)/folder(s) | explorer menu → Patina | `Patina: Mark Whole File(s) as Read` / `…As…` |
 | Track file(s)/folder(s) without marking them | explorer menu → Patina | `Patina: Track Changes in File(s)` |
 | Clear file(s)/folder(s) and stop tracking them | explorer menu → Patina | `Patina: Clear All Marks and Stop Tracking File(s)` |
@@ -196,6 +197,7 @@ The end-of-line note uses the theme color `patina.annotationForeground`, which y
 | Setting | Default | |
 | --- | --- | --- |
 | `patina.palette` | `supermuted` | Built-in palette |
+| `patina.highlights.enabled` | `true` | Draw highlights, scrollbar marks and end-of-line text. Off: everything is still tracked, explorer badges and hovers still work, and a status-bar item offers to turn them back on. `ctrl+alt+h` toggles it |
 | `patina.highlightStyle` | `background` | `background`: tint the line. `gutter`: bar left of the line numbers. `gutterAndBackground`: both |
 | `patina.categories` | `next`, `question` | Static categories: label, optional `plural`, `color` and `gutterColor` |
 | `patina.read.label` | `Read` | |

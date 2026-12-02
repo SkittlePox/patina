@@ -175,6 +175,16 @@ export async function run(): Promise<void> {
     assert.deepEqual(staleIn(to), []);
   });
 
+  await step('toggling highlights hides and shows them, keeping marks', async () => {
+    const enabled = () => vscode.workspace.getConfiguration('patina').get<boolean>('highlights.enabled');
+    const before = marked();
+    await vscode.commands.executeCommand('patina.toggleHighlights');
+    assert.equal(enabled(), false);
+    assert.deepEqual(marked(), before);
+    await vscode.commands.executeCommand('patina.toggleHighlights');
+    assert.equal(enabled(), true);
+  });
+
   await step('folded block shows a summary of its contents', async () => {
     const f = vscode.Uri.joinPath(ws, 'fold.txt');
     fs.writeFileSync(f.fsPath, ['block:', '  one', '  two', '  three', '  four', '  five', 'after'].join('\n') + '\n');

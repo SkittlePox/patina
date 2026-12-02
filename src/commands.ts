@@ -28,6 +28,7 @@ export function registerCommands(
       if (cat) await markSelection(store, tracker, getConfig, cat);
     }),
     reg('patina.clearMarks', () => clearSelection(store, tracker)),
+    reg('patina.toggleHighlights', () => toggleHighlights()),
     reg('patina.editNote', (arg: NoteArg) => editNote(store, tracker, getConfig, arg)),
     reg('patina.removeNote', (arg: NoteArg) => removeNote(store, tracker, arg)),
     reg('patina.markFileRead', (uri?: vscode.Uri, uris?: vscode.Uri[]) => markFiles(store, getConfig, READ, uri, uris)),
@@ -103,6 +104,20 @@ async function markSelection(store: MarkStore, tracker: ChangeTracker, getConfig
   store.changed([editor.document.uri]);
   tracker.scheduleStats(editor.document);
   vscode.window.setStatusBarMessage(`Patina: marked as ${categoryLabel(cfg, cat)}`, 1500);
+}
+
+/**
+ * Show or hide highlights in every editor (and every window), keeping all tracking. Stored as the
+ * `patina.highlights.enabled` setting, in the workspace if it's set there, else in user settings.
+ */
+async function toggleHighlights(): Promise<void> {
+  const c = vscode.workspace.getConfiguration('patina');
+  const show = !(c.get<boolean>('highlights.enabled') ?? true);
+  const inWorkspace = c.inspect<boolean>('highlights.enabled')?.workspaceValue !== undefined;
+  const target = inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+  // Turning them back on in user settings removes the entry instead of writing the default.
+  await c.update('highlights.enabled', show && !inWorkspace ? undefined : show, target);
+  vscode.window.setStatusBarMessage(`Patina: highlights ${show ? 'shown' : 'hidden'}`, 2000);
 }
 
 /** The document and line a note command applies to: the hover link's target, else the selection's first line. */
