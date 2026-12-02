@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { gutterBarSvg } from './core/gutter';
 import { hashLine } from './core/hash';
 import { averageColors, formatColor, interpolateStops, parseColor, quantizeColor, RGBA, withMinAlpha } from './core/color';
-import { blockStats, FoldedGap, foldedGaps, FoldKind, formatSummary, isMinorFold, lastUnclosedBracket, summaryValues } from './core/foldSummary';
+import { blockStats, FoldedGap, foldedGaps, FoldKind, formatSummary, isMinorFold, lastUnclosedBracket, pastDecorators, summaryValues } from './core/foldSummary';
 import { FileMarks, LineMark, LineSource, READ } from './core/marks';
 import { ResolvedSet } from './core/palettes';
 import { formatLineNote, formatNoteOnly } from './core/lineNote';
@@ -38,7 +38,7 @@ export class DecorationRenderer implements vscode.Disposable {
   /** Folded blocks each editor's highlights were last drawn for. */
   private renderedGaps = new WeakMap<vscode.TextEditor, string>();
   /** Definition name lines per document (true: a function, method or constructor), for classifying folds. */
-  private symbols = new Map<string, { version: number; lines?: Map<number, boolean>; pending: boolean }>();
+  private symbols = new Map<string, SymbolEntry>();
   private flushScheduled = false;
   private readonly timer: NodeJS.Timeout;
 
@@ -171,30 +171,51 @@ export class DecorationRenderer implements vscode.Disposable {
    * function, method or similar is named there), or something else.
    */
   private foldKind(doc: vscode.TextDocument, header: number): FoldKind {
-    const fn = this.definitionLines(doc)?.get(header);
+    const defs = this.definitionLines(doc);
+    if (!defs) return 'other';
+    const named = pastDecorators({ lineCount: doc.lineCount, lineAt: (i) => doc.lineAt(i).text }, header);
+    const fn = defs.get(named);
     if (fn === undefined) return 'other';
+    if (named !== header) return 'definition'; // the fold starts at its decorators
     return fn && lastUnclosedBracket(doc.lineAt(header).text) === '(' ? 'parameterList' : 'definition';
   }
 
   /**
    * Lines where definitions are named, from the language's symbol provider, mapped to whether it's a function,
    * method or constructor. Fetched in the background and cached per document version; until a fetch finishes the
-   * previous result (if any) is used.
+   * previous result (if any) is used. An empty answer usually means the language's extension is still starting
+   * (as when the window opens), so it's asked again a few times before being believed.
    */
   private definitionLines(doc: vscode.TextDocument): Map<number, boolean> | undefined {
     const key = doc.uri.toString();
     const cached = this.symbols.get(key);
     if (cached && (cached.version === doc.version || cached.pending)) return cached.lines;
     const version = doc.version;
-    this.symbols.set(key, { version: cached?.version ?? -1, lines: cached?.lines, pending: true });
-    const done = (lines: Map<number, boolean>) => {
-      this.symbols.set(key, { version, lines, pending: false });
+    const retries = cached?.retries ?? 0;
+    this.symbols.set(key, { version: cached?.version ?? -1, lines: cached?.lines, pending: true, retries });
+    const redraw = () => {
+      for (const ed of vscode.window.visibleTextEditors) if (ed.document.uri.toString() === key) this.schedule(ed);
+    };
+    const done = (syms: readonly (vscode.DocumentSymbol | vscode.SymbolInformation)[] | undefined) => {
+      if (!this.symbols.has(key)) return; // closed meanwhile
+      if ((!syms || syms.length === 0) && retries < SYMBOL_RETRY_MS.length) {
+        const entry: SymbolEntry = { version: -1, lines: cached?.lines, pending: true, retries: retries + 1 };
+        this.symbols.set(key, entry);
+        setTimeout(() => {
+          if (this.symbols.get(key) !== entry) return;
+          entry.pending = false; // the next render asks again
+          redraw();
+        }, SYMBOL_RETRY_MS[retries]);
+        return;
+      }
+      const lines = definitionNameLines(syms ?? [], doc);
+      this.symbols.set(key, { version, lines, pending: false, retries: 0 });
       const changed = !cached?.lines || cached.lines.size !== lines.size || [...lines].some(([l, fn]) => cached.lines!.get(l) !== fn);
-      if (changed) for (const ed of vscode.window.visibleTextEditors) if (ed.document.uri.toString() === key) this.schedule(ed);
+      if (changed) redraw();
     };
     vscode.commands
       .executeCommand<(vscode.DocumentSymbol | vscode.SymbolInformation)[] | undefined>('vscode.executeDocumentSymbolProvider', doc.uri)
-      .then((syms) => done(definitionNameLines(syms ?? [])), () => done(new Map()));
+      .then(done, () => done(undefined));
     return cached?.lines;
   }
 
@@ -369,6 +390,19 @@ export class DecorationRenderer implements vscode.Disposable {
   }
 }
 
+interface SymbolEntry {
+  /** Document version the lines are for; -1 when they need fetching again. */
+  version: number;
+  lines?: Map<number, boolean>;
+  /** A fetch, or the wait before a retry, is under way. */
+  pending: boolean;
+  /** Empty answers so far (reset by a real one). */
+  retries: number;
+}
+
+/** Waits before asking again after an empty answer from the symbol provider. */
+const SYMBOL_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
+
 const FUNCTION_KINDS = new Set([vscode.SymbolKind.Function, vscode.SymbolKind.Method, vscode.SymbolKind.Constructor]);
 const TYPE_KINDS = new Set([vscode.SymbolKind.Class, vscode.SymbolKind.Struct, vscode.SymbolKind.Interface, vscode.SymbolKind.Enum]);
 
@@ -376,7 +410,7 @@ const TYPE_KINDS = new Set([vscode.SymbolKind.Class, vscode.SymbolKind.Struct, v
  * Name lines of every definition in a symbol provider's result (tree or flat): functions, methods and
  * constructors (mapped to true) and classes, structs, interfaces and enums (false).
  */
-function definitionNameLines(syms: readonly (vscode.DocumentSymbol | vscode.SymbolInformation)[]): Map<number, boolean> {
+function definitionNameLines(syms: readonly (vscode.DocumentSymbol | vscode.SymbolInformation)[], doc: vscode.TextDocument): Map<number, boolean> {
   const lines = new Map<number, boolean>();
   const add = (kind: vscode.SymbolKind, line: number) => {
     if (FUNCTION_KINDS.has(kind)) lines.set(line, true);
@@ -387,7 +421,17 @@ function definitionNameLines(syms: readonly (vscode.DocumentSymbol | vscode.Symb
       add(s.kind, s.selectionRange.start.line);
       s.children?.forEach(visit);
     } else {
-      add(s.kind, s.location.range.start.line);
+      // Flat results only give the whole definition's range, which may start at its decorators: use the first
+      // line that has the name on it.
+      const { start, end } = s.location.range;
+      let line = start.line;
+      for (let i = start.line; i <= Math.min(end.line, start.line + 20, doc.lineCount - 1); i++) {
+        if (doc.lineAt(i).text.includes(s.name)) {
+          line = i;
+          break;
+        }
+      }
+      add(s.kind, line);
     }
   };
   syms.forEach(visit);

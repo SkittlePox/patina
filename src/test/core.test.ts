@@ -9,7 +9,7 @@ import { gutterBarSvg } from '../core/gutter';
 import { PALETTES, resolveColors } from '../core/palettes';
 import { changedSpans, DocShadow, isAtCursors } from '../core/typing';
 import { compileExcludes, globToRegExp } from '../core/glob';
-import { blockStats, foldedGaps, formatSummary, isMinorFold, lastUnclosedBracket, noteList, summaryValues } from '../core/foldSummary';
+import { blockStats, foldedGaps, formatSummary, isMinorFold, lastUnclosedBracket, noteList, pastDecorators, summaryValues } from '../core/foldSummary';
 import { DEFAULT_LINE_NOTE_FORMATS, formatLineNote, formatNoteOnly } from '../core/lineNote';
 
 const T0 = 1_700_000_000_000;
@@ -993,4 +993,11 @@ test('fold: small definitions keep their summary; small loops and parameter list
   assert.equal(isMinorFold(8, 'parameterList', { ...opts, parameterLists: true }), false);
   assert.equal(isMinorFold(3, 'parameterList', { ...opts, parameterLists: true }), true);
   assert.equal(isMinorFold(3, 'definition', { ...opts, definitions: false }), true);
+});
+
+test('fold: a fold starting at decorators names its definition below them', () => {
+  const code = src(['@dataclass', '@other(frozen=True)', 'class Point:', '    x: int', '@pytest.mark.parametrize(', '    "a", [1],', ')', 'def test(a):']);
+  assert.equal(pastDecorators(code, 0), 2); // both complete decorators skipped
+  assert.equal(pastDecorators(code, 2), 2); // not a decorator: stays
+  assert.equal(pastDecorators(code, 4), 4); // a decorator whose arguments continue is a fold of its own
 });

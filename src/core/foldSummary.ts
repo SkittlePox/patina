@@ -169,6 +169,21 @@ export function isMinorFold(
   return hiddenLines < opts.minLines;
 }
 
+/**
+ * The line a fold starting at `header` names its definition on: past any complete decorator lines (`@name`,
+ * `@name(args)`), for languages whose folds start at a definition's decorators. A decorator whose arguments
+ * continue on the next lines is a fold of its own, so it's not skipped.
+ */
+export function pastDecorators(src: LineSource, header: number, max = 20): number {
+  let i = header;
+  while (i < src.lineCount - 1 && i - header < max) {
+    const text = src.lineAt(i);
+    if (!/^\s*@/.test(text) || lastUnclosedBracket(text) !== undefined) break;
+    i++;
+  }
+  return i;
+}
+
 /** A folded block: `header` is its visible first line, `start`..`end` the hidden lines. */
 export interface FoldedGap {
   header: number;
