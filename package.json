@@ -79,7 +79,17 @@
       },
       {
         "command": "patina.clearFileMarks",
-        "title": "Clear All Marks and Stop Tracking File(s)",
+        "title": "Clear All Marks in File(s)",
+        "category": "Patina"
+      },
+      {
+        "command": "patina.neverTrack",
+        "title": "Never Track File(s)",
+        "category": "Patina"
+      },
+      {
+        "command": "patina.allowTracking",
+        "title": "Allow Tracking File(s) Again",
         "category": "Patina"
       },
       {
@@ -153,6 +163,16 @@
           "group": "3_file@3"
         },
         {
+          "command": "patina.neverTrack",
+          "group": "3_file@3a",
+          "when": "resourcePath not in patina.neverTrackPaths"
+        },
+        {
+          "command": "patina.allowTracking",
+          "group": "3_file@3b",
+          "when": "resourcePath in patina.neverTrackPaths"
+        },
+        {
           "command": "patina.moveMarksHere",
           "group": "3_file@4"
         },
@@ -183,6 +203,16 @@
         {
           "command": "patina.clearFileMarks",
           "group": "2_clear@1"
+        },
+        {
+          "command": "patina.neverTrack",
+          "group": "2_clear@2",
+          "when": "resourcePath not in patina.neverTrackPaths"
+        },
+        {
+          "command": "patina.allowTracking",
+          "group": "2_clear@3",
+          "when": "resourcePath in patina.neverTrackPaths"
         },
         {
           "command": "patina.moveMarksHere",

@@ -38,6 +38,8 @@ export function registerCommands(
     }),
     reg('patina.trackFiles', (uri?: vscode.Uri, uris?: vscode.Uri[]) => trackFiles(store, uri, uris)),
     reg('patina.clearFileMarks', (uri?: vscode.Uri, uris?: vscode.Uri[]) => clearFiles(store, uri, uris)),
+    reg('patina.neverTrack', (uri?: vscode.Uri, uris?: vscode.Uri[]) => neverTrack(store, uri, uris)),
+    reg('patina.allowTracking', (uri?: vscode.Uri, uris?: vscode.Uri[]) => allowTracking(store, tracker, uri, uris)),
     reg('patina.moveMarksHere', (uri?: vscode.Uri) => moveMarksHere(store, renames, uri)),
     reg('patina.revalidateAll', async () => {
       const r = await tracker.validateAll('manual re-check');
@@ -82,11 +84,18 @@ function editorMarks(store: MarkStore, editor: vscode.TextEditor | undefined, cr
   const uri = editor.document.uri;
   const marks = create ? store.getOrCreate(uri) : store.get(uri);
   if (!marks && create) {
-    void vscode.window.showWarningMessage(
-      store.isExcluded(uri)
-        ? 'Patina: this file is excluded by the "patina.exclude" setting.'
-        : 'Patina only tracks files saved inside an open workspace folder.',
-    );
+    const why = store.exclusion(uri);
+    if (why === 'neverTrack') {
+      void vscode.window
+        .showWarningMessage(`Patina: ${vscode.workspace.asRelativePath(uri)} is set to never be tracked.`, 'Allow Tracking')
+        .then((pick) => pick && vscode.commands.executeCommand('patina.allowTracking', uri));
+    } else {
+      void vscode.window.showWarningMessage(
+        why === 'setting'
+          ? 'Patina: this file is excluded by the "patina.exclude" setting.'
+          : 'Patina only tracks files saved inside an open workspace folder.',
+      );
+    }
   }
   return marks;
 }
@@ -240,6 +249,7 @@ async function markFiles(
   if (!checkCategory(cfg, cat)) return;
   const targets = targetsFrom(uri, uris);
   if (!targets.length) return;
+  store.allowTracking(targets); // asking to mark a file is asking to track it
   const files = await expandTargets(store, targets);
   if (!files.length) {
     void vscode.window.showInformationMessage('Patina: no files to mark.');
@@ -270,6 +280,7 @@ async function markFiles(
 async function trackFiles(store: MarkStore, uri: vscode.Uri | undefined, uris: vscode.Uri[] | undefined): Promise<void> {
   const targets = targetsFrom(uri, uris);
   if (!targets.length) return;
+  store.allowTracking(targets);
   const files = await expandTargets(store, targets);
   if (!files.length) {
     void vscode.window.showInformationMessage('Patina: no files to track.');
@@ -387,5 +398,41 @@ async function clearFiles(store: MarkStore, uri: vscode.Uri | undefined, uris: v
   }
   store.removeUnder(targets);
   const where = targets.length === 1 ? ` in ${vscode.workspace.asRelativePath(targets[0])}` : '';
-  vscode.window.setStatusBarMessage(`Patina: cleared marks and stopped tracking${where}.`, 3000);
+  vscode.window.setStatusBarMessage(`Patina: cleared marks${where}. Editing or marking starts tracking again; use "Never Track" to prevent that.`, 6000);
 }
+
+/** Forget files' or folders' marks and never track them again, even when they're edited or renamed in the editor. */
+async function neverTrack(store: MarkStore, uri: vscode.Uri | undefined, uris: vscode.Uri[] | undefined): Promise<void> {
+  const targets = targetsFrom(uri, uris).filter((t) => vscode.workspace.getWorkspaceFolder(t) && !store.isStorageFile(t));
+  if (!targets.length) {
+    void vscode.window.showInformationMessage('Patina: only files and folders inside an open workspace folder can be set to never be tracked.');
+    return;
+  }
+  const count = targets.reduce((n, t) => n + store.countUnder(t), 0);
+  if (count > 1) {
+    const ok = await vscode.window.showWarningMessage(
+      `Clear all Patina marks in ${count} files and never track them again? The marks can't be restored.`,
+      { modal: true },
+      'Never Track',
+    );
+    if (ok !== 'Never Track') return;
+  }
+  store.neverTrack(targets);
+  const where = targets.length === 1 ? vscode.workspace.asRelativePath(targets[0]) : `${targets.length} items`;
+  vscode.window.setStatusBarMessage(`Patina: ${where} will never be tracked.`, 4000);
+}
+
+/** Take files or folders off the never-track list. */
+async function allowTracking(store: MarkStore, tracker: ChangeTracker, uri: vscode.Uri | undefined, uris: vscode.Uri[] | undefined): Promise<void> {
+  const targets = targetsFrom(uri, uris);
+  if (!targets.length) return;
+  if (store.allowTracking(targets) === 0) {
+    vscode.window.setStatusBarMessage('Patina: not set to never be tracked.', 3000);
+    return;
+  }
+  const where = targets.length === 1 ? vscode.workspace.asRelativePath(targets[0]) : `${targets.length} items`;
+  vscode.window.setStatusBarMessage(`Patina: ${where} can be tracked again (editing or marking it starts tracking).`, 4000);
+  // Marks hidden by a listed folder that was set up before this version (or by hand) may be visible again.
+  await tracker.validateAll('never-track list changed');
+}
+

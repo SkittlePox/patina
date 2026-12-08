@@ -162,6 +162,30 @@ export async function run(): Promise<void> {
     assert.equal(api.store.get(c), undefined, 'clearing all marks stops tracking');
   });
 
+  await step('a file set to never be tracked stays untracked when typed in, until allowed again', async () => {
+    const n = vscode.Uri.joinPath(ws, 'launch.sh');
+    fs.writeFileSync(n.fsPath, 'echo one\necho two\n');
+    await vscode.commands.executeCommand('patina.markFileRead', n);
+    assert.ok(api.store.get(n)?.hasMarks);
+    await vscode.commands.executeCommand('patina.neverTrack', n);
+    assert.equal(api.store.get(n), undefined, 'marks forgotten');
+    const ndoc = await vscode.workspace.openTextDocument(n);
+    const ned = await vscode.window.showTextDocument(ndoc);
+    ned.selection = new vscode.Selection(0, 0, 0, 0);
+    await ned.edit((eb) => eb.insert(new vscode.Position(0, 0), '# '));
+    await ndoc.save();
+    await sleep(500);
+    assert.equal(api.store.get(n), undefined, 'typing must not start tracking it again');
+    await api.store.flush();
+    const saved = JSON.parse(fs.readFileSync(vscode.Uri.joinPath(ws, '.vscode', 'patina.json').fsPath, 'utf8'));
+    assert.deepEqual(saved.neverTrack, ['launch.sh'], 'the list is saved');
+    await vscode.commands.executeCommand('patina.allowTracking', n);
+    await ned.edit((eb) => eb.insert(new vscode.Position(1, 0), '# '));
+    assert.ok(api.store.get(n)?.hasMarks, 'typing tracks it again once allowed');
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    await vscode.commands.executeCommand('patina.clearFileMarks', n);
+  });
+
   await step('a file renamed outside the editor (like git mv) keeps its marks', async () => {
     const from = vscode.Uri.joinPath(ws, 'moved-from.txt');
     const to = vscode.Uri.joinPath(ws, 'sub', 'moved-to.txt');

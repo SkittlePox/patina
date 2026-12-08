@@ -38,6 +38,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
   hiddenItem.command = 'patina.toggleHighlights';
   const updateHiddenItem = () => (cfg.highlightsEnabled ? hiddenItem.hide() : hiddenItem.show());
   updateHiddenItem();
+  // For menus: "Allow Tracking" only on files and folders set to never be tracked.
+  const updateNeverTrackContext = () => void vscode.commands.executeCommand('setContext', 'patina.neverTrackPaths', store!.neverTrackPaths());
+  updateNeverTrackContext();
 
   context.subscriptions.push(
     log,
@@ -48,6 +51,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<Patina
     explorer,
     hiddenItem,
     vscode.window.registerFileDecorationProvider(explorer),
+    store.onDidChangeNeverTrack(() => {
+      updateNeverTrackContext();
+      renderer.renderAll();
+    }),
     vscode.languages.registerHoverProvider({ scheme: 'file' }, new MarkHoverProvider(store, getConfig)),
     ...registerCommands(store, tracker, renames, getConfig),
     vscode.workspace.onDidChangeConfiguration((e) => {

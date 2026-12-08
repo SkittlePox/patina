@@ -17,7 +17,10 @@ export class ExplorerDecorations implements vscode.FileDecorationProvider, vscod
     private readonly store: MarkStore,
     private readonly getConfig: () => PatinaConfig,
   ) {
-    this.sub = store.onDidChangeStats((uris) => this._onDidChange.fire(uris));
+    this.sub = vscode.Disposable.from(
+      store.onDidChangeStats((uris) => this._onDidChange.fire(uris)),
+      store.onDidChangeNeverTrack(() => this._onDidChange.fire(undefined)),
+    );
   }
 
   refreshAll(): void {
@@ -31,6 +34,7 @@ export class ExplorerDecorations implements vscode.FileDecorationProvider, vscod
 
   provideFileDecoration(uri: vscode.Uri): vscode.FileDecoration | undefined {
     if (!this.getConfig().explorerEnabled) return undefined;
+    if (this.store.isListedNeverTrack(uri)) return new vscode.FileDecoration(undefined, 'Patina: never tracked');
     const s = this.store.stats(uri);
     if (!s) return undefined;
     // Tracked, nothing marked yet: no badge, but say why outside changes to it will show up.

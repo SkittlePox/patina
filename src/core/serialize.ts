@@ -25,11 +25,15 @@ export interface StoredFile {
   files: Record<string, StoredRun[]>;
   /** Tracked files' baselines: space-separated fingerprints of every line. (Older versions ignore this.) */
   base?: Record<string, string>;
+  /** Files and folders never to track, relative to the workspace folder. (Older versions ignore this.) */
+  neverTrack?: string[];
 }
 
-export function serialize(files: Map<string, FileMarks>): string {
+export function serialize(files: Map<string, FileMarks>, neverTrack: readonly string[] = []): string {
   const paths = [...files.keys()].filter((p) => !files.get(p)!.isEmpty).sort();
-  const out: string[] = ['{', '  "version": 1,', '  "files": {'];
+  const out: string[] = ['{', '  "version": 1,'];
+  if (neverTrack.length) out.push(`  "neverTrack": ${JSON.stringify([...neverTrack].sort())},`);
+  out.push('  "files": {');
   paths.forEach((path, pi) => {
     const runs = toRuns(files.get(path)!);
     const comma = pi < paths.length - 1 ? ',' : '';
@@ -55,6 +59,11 @@ export function serialize(files: Map<string, FileMarks>): string {
 }
 
 export function deserialize(text: string): Map<string, FileMarks> {
+  return deserializeAll(text).files;
+}
+
+/** Marks by file, and the files and folders never to track. */
+export function deserializeAll(text: string): { files: Map<string, FileMarks>; neverTrack: string[] } {
   const data = JSON.parse(text) as StoredFile;
   if (!data || typeof data !== 'object' || data.version !== 1 || typeof data.files !== 'object') {
     throw new Error('unrecognised Patina storage format');
@@ -80,7 +89,8 @@ export function deserialize(text: string): Map<string, FileMarks> {
     }
     if (!fm.isEmpty) result.set(path, fm);
   }
-  return result;
+  const neverTrack = Array.isArray(data.neverTrack) ? data.neverTrack.filter((p): p is string => typeof p === 'string' && p !== '') : [];
+  return { files: result, neverTrack };
 }
 
 function toRuns(fm: FileMarks): StoredRun[] {

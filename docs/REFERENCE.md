@@ -27,7 +27,9 @@
 | Hide or show highlights in every editor | `ctrl+alt+h` | `Patina: Toggle Highlights` |
 | Mark whole file(s)/folder(s) | explorer menu → Patina | `Patina: Mark Whole File(s) as Read` / `…As…` |
 | Track file(s)/folder(s) without marking them | explorer menu → Patina | `Patina: Track Changes in File(s)` |
-| Clear file(s)/folder(s) and stop tracking them | explorer menu → Patina | `Patina: Clear All Marks and Stop Tracking File(s)` |
+| Clear file(s)/folder(s) and stop tracking them (until edited or marked again) | explorer menu → Patina | `Patina: Clear All Marks in File(s)` |
+| Clear file(s)/folder(s) and never track them again | explorer menu → Patina | `Patina: Never Track File(s)` |
+| Undo "never track" | explorer menu → Patina | `Patina: Allow Tracking File(s) Again` |
 | Give a file the marks of a tracked file that's gone | explorer or editor menu → Patina | `Patina: Move Marks Here from a Missing File…` |
 | Re-check everything | — | `Patina: Re-check All Marks Against Current File Contents` |
 
@@ -240,9 +242,18 @@ In a tracked file, every line that changes outside the editor goes stale, whethe
 
 Files with marks saved by a version of Patina from before this tracking existed start being tracked the next time Patina checks them (on activation). Changes made before then only affect marked lines.
 
-Opening and reading a file never tracks it. Neither does an agent or any other process creating or rewriting it. Clearing individual marks doesn't stop tracking a file; **Patina: Clear All Marks and Stop Tracking File(s)** does.
+Opening and reading a file never tracks it. Neither does an agent or any other process creating or rewriting it. Clearing individual marks doesn't stop tracking a file; **Patina: Clear All Marks in File(s)** does, but only until the file is edited in the editor or marked again. Edits an agent makes through the editor can count as typing, so a cleared file the agent keeps changing is soon tracked again.
 
-To keep generated files out entirely, list them in `patina.exclude`, ideally in the workspace's `.vscode/settings.json`:
+### Never tracking a file
+
+To keep a file or folder out for good, choose **Patina → Never Track File(s)** in the explorer or editor menu, or run **Patina: Never Track File(s)** from the command palette.
+- Its marks are forgotten, and it isn't tracked again when you type in it, an agent edits it, or it's renamed in the editor (the setting follows it to the new name).
+- The list is saved per workspace folder in the marks file, as `"neverTrack"`. A never-tracked file's explorer tooltip says so.
+- Marking its lines shows a warning with an **Allow Tracking** button.
+- **Patina: Allow Tracking File(s) Again** removes it from the list. Marking the file or folder from the explorer, or tracking it with **Track Changes in File(s)**, also does, since that asks for tracking explicitly.
+- A never-tracked file renamed outside the editor (for example by `git mv`) isn't followed: the new path can be tracked.
+
+To keep generated files out by pattern instead, list them in `patina.exclude`, ideally in the workspace's `.vscode/settings.json`:
 
 ```jsonc
 "patina.exclude": ["logs", "**/*.log", "tmp/debug", "**/__pycache__"]

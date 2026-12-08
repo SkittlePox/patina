@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EditChange, FileMarks, hashAll, LineSource, READ, UNMARKED } from '../core/marks';
 import { diffHunks } from '../core/diff';
 import { matchRenames, similarity } from '../core/renames';
-import { deserialize, serialize } from '../core/serialize';
+import { deserialize, deserializeAll, serialize } from '../core/serialize';
 import { averageColors, interpolateStops, parseColor, quantizeColor } from '../core/color';
 import { gutterBarSvg } from '../core/gutter';
 import { PALETTES, resolveColors } from '../core/palettes';
@@ -1000,4 +1000,17 @@ test('fold: a fold starting at decorators names its definition below them', () =
   assert.equal(pastDecorators(code, 0), 2); // both complete decorators skipped
   assert.equal(pastDecorators(code, 2), 2); // not a decorator: stays
   assert.equal(pastDecorators(code, 4), 4); // a decorator whose arguments continue is a fold of its own
+});
+
+test('never-track list: round trip, sorted, and kept without any marks', () => {
+  const text = serialize(new Map(), ['scripts/launch.sh', 'build']);
+  const data = JSON.parse(text);
+  assert.deepEqual(data.neverTrack, ['build', 'scripts/launch.sh']);
+  assert.deepEqual(data.files, {});
+  assert.deepEqual(deserializeAll(text).neverTrack, ['build', 'scripts/launch.sh']);
+  // Older files have no list; bad entries are dropped.
+  assert.deepEqual(deserializeAll('{"version":1,"files":{}}').neverTrack, []);
+  assert.deepEqual(deserializeAll('{"version":1,"neverTrack":["a",3,""],"files":{}}').neverTrack, ['a']);
+  // No list written when it's empty.
+  assert.equal(JSON.parse(serialize(new Map())).neverTrack, undefined);
 });

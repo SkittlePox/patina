@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { FileMarks, FileStats } from './core/marks';
-import { deserialize, serialize } from './core/serialize';
+import { deserializeAll, serialize } from './core/serialize';
 import { PatinaConfig } from './config';
 
 interface Entry {
@@ -17,7 +17,12 @@ interface FolderState {
   /** The storage file exists but couldn't be parsed: never overwrite it. */
   broken: boolean;
   existed: boolean;
+  /** Files and folders (relative paths) the user asked never to track. */
+  neverTrack: Set<string>;
 }
+
+/** Why a file isn't tracked when it could be: the user's never-track list, or a `patina.exclude` pattern. */
+export type Exclusion = 'neverTrack' | 'setting';
 
 const SAVE_DELAY_MS = 1500;
 
@@ -32,6 +37,9 @@ export class MarkStore implements vscode.Disposable {
   readonly onDidChangeMarks = this._onDidChangeMarks.event;
   /** Fired when per-file statistics (explorer decorations) changed. */
   readonly onDidChangeStats = this._onDidChangeStats.event;
+  private readonly _onDidChangeNeverTrack = new vscode.EventEmitter<void>();
+  /** Fired when the never-track list of any folder changed (or was loaded). */
+  readonly onDidChangeNeverTrack = this._onDidChangeNeverTrack.event;
 
   constructor(
     private readonly getConfig: () => PatinaConfig,
@@ -43,6 +51,7 @@ export class MarkStore implements vscode.Disposable {
     for (const t of this.saveTimers.values()) clearTimeout(t);
     this._onDidChangeMarks.dispose();
     this._onDidChangeStats.dispose();
+    this._onDidChangeNeverTrack.dispose();
   }
 
   async loadAll(): Promise<void> {
@@ -51,7 +60,7 @@ export class MarkStore implements vscode.Disposable {
 
   async loadFolder(folder: vscode.WorkspaceFolder): Promise<void> {
     const storage = vscode.Uri.joinPath(folder.uri, this.getConfig().storageFile);
-    const state: FolderState = { folder, storage, broken: false, existed: false };
+    const state: FolderState = { folder, storage, broken: false, existed: false, neverTrack: new Set() };
     this.folders.set(folder.uri.toString(), state);
     let text: string;
     try {
@@ -61,10 +70,13 @@ export class MarkStore implements vscode.Disposable {
     }
     state.existed = true;
     try {
-      for (const [rel, marks] of deserialize(text)) {
+      const { files, neverTrack } = deserializeAll(text);
+      for (const [rel, marks] of files) {
         const uri = vscode.Uri.joinPath(folder.uri, rel);
         this.entries.set(uri.toString(), { uri, folder, rel, marks });
       }
+      neverTrack.forEach((p) => state.neverTrack.add(p));
+      if (neverTrack.length) this._onDidChangeNeverTrack.fire();
       this.log.appendLine(`Loaded marks for ${this.filesIn(folder).length} file(s) from ${storage.fsPath}`);
     } catch (err) {
       state.broken = true;
@@ -87,40 +99,116 @@ export class MarkStore implements vscode.Disposable {
     return false;
   }
 
-  /** Marks for a file. Files excluded by `patina.exclude` have none as far as the rest of Patina is concerned. */
+  /** Marks for a file. Excluded files have none as far as the rest of Patina is concerned. */
   get(uri: vscode.Uri): FileMarks | undefined {
     return this.visible(uri)?.marks;
   }
 
-  /** Whether a file is inside a workspace folder but excluded by `patina.exclude`. */
+  /** Whether a file is inside a workspace folder but never to be tracked (see `exclusion`). */
   isExcluded(uri: vscode.Uri): boolean {
-    const folder = vscode.workspace.getWorkspaceFolder(uri);
-    const rel = folder && relativePath(folder.uri, uri);
-    return !!rel && this.getConfig().isExcluded(rel);
+    return this.exclusion(uri) !== undefined;
   }
 
-  /** The entry for a file unless it's excluded. Excluded entries stay in storage, hidden, in case the pattern is removed. */
+  /** Why a file inside a workspace folder is never tracked, if it isn't: the never-track list or `patina.exclude`. */
+  exclusion(uri: vscode.Uri): Exclusion | undefined {
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    const rel = folder && relativePath(folder.uri, uri);
+    return rel ? this.exclusionOf(folder.uri.toString(), rel) : undefined;
+  }
+
+  private exclusionOf(folderKey: string, rel: string): Exclusion | undefined {
+    const never = this.folders.get(folderKey)?.neverTrack;
+    if (never?.size) {
+      for (const p of never) if (rel === p || rel.startsWith(p + '/')) return 'neverTrack';
+    }
+    return this.getConfig().isExcluded(rel) ? 'setting' : undefined;
+  }
+
+  private excluded(e: Entry): boolean {
+    return this.exclusionOf(e.folder.uri.toString(), e.rel) !== undefined;
+  }
+
+  /** Whether a file or folder is on its workspace folder's never-track list itself (not just inside a listed folder). */
+  isListedNeverTrack(uri: vscode.Uri): boolean {
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    const rel = folder && relativePath(folder.uri, uri);
+    return !!rel && !!this.folders.get(folder.uri.toString())?.neverTrack.has(rel);
+  }
+
+  /** Every listed never-track path, as absolute file system paths (for menus). */
+  neverTrackPaths(): string[] {
+    const out: string[] = [];
+    for (const f of this.folders.values()) for (const p of f.neverTrack) out.push(vscode.Uri.joinPath(f.folder.uri, p).fsPath);
+    return out;
+  }
+
+  /**
+   * Never track these files or folders: forget their marks and keep them from being tracked again (by typing,
+   * marking or following a rename). Returns how many were newly listed.
+   */
+  neverTrack(targets: vscode.Uri[]): number {
+    let added = 0;
+    for (const t of targets) {
+      const folder = vscode.workspace.getWorkspaceFolder(t);
+      const state = folder && this.folders.get(folder.uri.toString());
+      const rel = folder && relativePath(folder.uri, t);
+      if (!state || !rel || state.neverTrack.has(rel)) continue;
+      state.neverTrack.add(rel);
+      this.scheduleSave(folder.uri.toString());
+      added++;
+    }
+    this.removeUnder(targets);
+    if (added) {
+      this._onDidChangeNeverTrack.fire();
+      this._onDidChangeStats.fire(targets);
+    }
+    return added;
+  }
+
+  /** Take files or folders off the never-track list (and any listed paths inside a folder). Returns how many were removed. */
+  allowTracking(targets: vscode.Uri[]): number {
+    let removed = 0;
+    for (const t of targets) {
+      const folder = vscode.workspace.getWorkspaceFolder(t);
+      const state = folder && this.folders.get(folder.uri.toString());
+      const rel = folder && relativePath(folder.uri, t);
+      if (!state || !rel) continue;
+      for (const p of [...state.neverTrack]) {
+        if (p !== rel && !p.startsWith(rel + '/')) continue;
+        state.neverTrack.delete(p);
+        removed++;
+      }
+      this.scheduleSave(folder.uri.toString());
+    }
+    if (removed) {
+      this._onDidChangeNeverTrack.fire();
+      this._onDidChangeStats.fire(targets);
+    }
+    return removed;
+  }
+
+  /** The entry for a file unless it's excluded. Entries excluded by a pattern stay in storage, hidden, in case the pattern is removed. */
   private visible(uri: vscode.Uri): Entry | undefined {
     const e = this.entries.get(uri.toString());
-    return e && !this.getConfig().isExcluded(e.rel) ? e : undefined;
+    return e && !this.excluded(e) ? e : undefined;
   }
 
   /** Marks for a file, created on demand. Undefined if the file isn't inside a workspace folder, or is excluded. */
   getOrCreate(uri: vscode.Uri): FileMarks | undefined {
     const existing = this.entries.get(uri.toString());
-    if (existing) return this.getConfig().isExcluded(existing.rel) ? undefined : existing.marks;
+    if (existing) return this.excluded(existing) ? undefined : existing.marks;
     if (uri.scheme !== 'file') return undefined;
     const folder = vscode.workspace.getWorkspaceFolder(uri);
     if (!folder || !this.folders.has(folder.uri.toString())) return undefined;
     const rel = relativePath(folder.uri, uri);
-    if (!rel || this.isStorageFile(uri) || this.getConfig().isExcluded(rel)) return undefined;
+    if (!rel || this.isStorageFile(uri) || this.exclusionOf(folder.uri.toString(), rel)) return undefined;
     const entry: Entry = { uri, folder, rel, marks: new FileMarks() };
     this.entries.set(uri.toString(), entry);
     return entry.marks;
   }
 
   files(): vscode.Uri[] {
-    return [...this.entries.values()].filter((e) => !this.getConfig().isExcluded(e.rel)).map((e) => e.uri);
+    return [...this.entries.values()].filter((e) => !this.excluded(e)).map((e) => e.uri);
   }
 
   stats(uri: vscode.Uri): FileStats | undefined {
@@ -180,6 +268,7 @@ export class MarkStore implements vscode.Disposable {
 
   /** Follow a file or folder rename done inside the editor. */
   rename(oldUri: vscode.Uri, newUri: vscode.Uri): void {
+    this.renameNeverTrack(oldUri, newUri);
     const o = oldUri.toString();
     const moved: vscode.Uri[] = [];
     for (const [k, e] of [...this.entries]) {
@@ -204,6 +293,28 @@ export class MarkStore implements vscode.Disposable {
     }
   }
 
+  /** A never-tracked file or folder renamed inside the editor stays never-tracked under its new name. */
+  private renameNeverTrack(oldUri: vscode.Uri, newUri: vscode.Uri): void {
+    const from = vscode.workspace.getWorkspaceFolder(oldUri);
+    const to = vscode.workspace.getWorkspaceFolder(newUri);
+    const fromState = from && this.folders.get(from.uri.toString());
+    const oldRel = from && relativePath(from.uri, oldUri);
+    if (!fromState?.neverTrack.size || !oldRel) return;
+    const toState = to && this.folders.get(to.uri.toString());
+    const newRel = to && relativePath(to.uri, newUri);
+    let changed = false;
+    for (const p of [...fromState.neverTrack]) {
+      if (p !== oldRel && !p.startsWith(oldRel + '/')) continue;
+      fromState.neverTrack.delete(p);
+      if (toState && newRel) toState.neverTrack.add(newRel + p.slice(oldRel.length));
+      changed = true;
+    }
+    if (!changed) return;
+    this.scheduleSave(from.uri.toString());
+    if (to) this.scheduleSave(to.uri.toString());
+    this._onDidChangeNeverTrack.fire();
+  }
+
   async flush(): Promise<void> {
     await Promise.all([...this.saveTimers.keys()].map((k) => this.flushFolder(k)));
   }
@@ -225,10 +336,10 @@ export class MarkStore implements vscode.Disposable {
     if (!state || state.broken) return;
     const files = new Map<string, FileMarks>();
     for (const e of this.filesIn(state.folder)) files.set(e.rel, e.marks);
-    if (files.size === 0 && !state.existed) return;
+    if (files.size === 0 && state.neverTrack.size === 0 && !state.existed) return;
     try {
       await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(state.storage, '..'));
-      await vscode.workspace.fs.writeFile(state.storage, new TextEncoder().encode(serialize(files)));
+      await vscode.workspace.fs.writeFile(state.storage, new TextEncoder().encode(serialize(files, [...state.neverTrack])));
       if (!state.existed) {
         state.existed = true;
         void this.suggestIgnore(state);
